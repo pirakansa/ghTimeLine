@@ -4,6 +4,7 @@ use crate::models::{HostConfig, ItemPerson, ItemType};
 use crate::storage::items::StreamItemUpsert;
 
 pub const SEARCH_PER_PAGE: u16 = 100;
+const SEARCH_RESULT_LIMIT: i64 = 1_000;
 const SEARCH_SORT: &str = "updated";
 const SEARCH_ORDER: &str = "desc";
 
@@ -58,10 +59,63 @@ pub(crate) fn fetch_issues_and_pull_requests(
     Ok(fetch_issues_and_pull_requests_page(host, pat, query, 1, SEARCH_PER_PAGE)?.items)
 }
 
+pub(crate) fn fetch_issues_and_pull_requests_for_sync(
+    host: &HostConfig,
+    pat: &str,
+    query: &str,
+) -> Result<Vec<FetchedStreamItem>, GitHubError> {
+    let incomplete_search = |message: &str| GitHubError::IncompleteSearch {
+        host: host.name.clone(),
+        message: message.to_owned(),
+    };
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut expected_total = None;
+    let page_size = i64::from(SEARCH_PER_PAGE);
+
+    for page in 1..=SEARCH_RESULT_LIMIT / page_size {
+        let result =
+            fetch_issues_and_pull_requests_page(host, pat, query, page as u16, SEARCH_PER_PAGE)?;
+        if result.incomplete_results {
+            return Err(incomplete_search("GitHub reported incomplete results"));
+        }
+        if result.total_count > SEARCH_RESULT_LIMIT {
+            return Err(incomplete_search(
+                "more than 1,000 results match. Narrow the saved query to continue syncing",
+            ));
+        }
+        let total = *expected_total.get_or_insert(result.total_count);
+        let expected_page_size = (total - (page - 1) * page_size).min(page_size);
+        if result.total_count != total || result.items.len() as i64 != expected_page_size {
+            return Err(incomplete_search("result count changed during pagination"));
+        }
+        for item in result.items {
+            let key = (
+                item.repository_owner.to_ascii_lowercase(),
+                item.repository_name.to_ascii_lowercase(),
+                item.number,
+            );
+            if !seen.insert(key) {
+                return Err(incomplete_search(
+                    "the same item appeared more than once during pagination",
+                ));
+            }
+            items.push(item);
+        }
+        if items.len() as i64 == total {
+            return Ok(items);
+        }
+    }
+    Err(incomplete_search(
+        "result count exceeded the supported page range",
+    ))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FetchedSearchPage {
     pub(crate) items: Vec<FetchedStreamItem>,
     pub(crate) total_count: i64,
+    incomplete_results: bool,
 }
 
 pub(crate) fn fetch_issues_and_pull_requests_page(
@@ -104,6 +158,7 @@ fn parse_search_response(host: &HostConfig, body: &str) -> Result<FetchedSearchP
     Ok(FetchedSearchPage {
         items,
         total_count: response.total_count,
+        incomplete_results: response.incomplete_results,
     })
 }
 
@@ -174,6 +229,7 @@ fn parse_repository_url(repository_url: &str) -> Option<(String, String)> {
 #[derive(Debug, serde::Deserialize)]
 struct SearchResponse {
     total_count: i64,
+    incomplete_results: bool,
     items: Vec<SearchItem>,
 }
 

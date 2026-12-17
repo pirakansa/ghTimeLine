@@ -50,6 +50,8 @@ pub enum GitHubError {
     Network { host: String, message: String },
     #[error("GitHub API response could not be parsed for {host}: {message}")]
     Parse { host: String, message: String },
+    #[error("GitHub search could not complete for {host}. {message}")]
+    IncompleteSearch { host: String, message: String },
     #[error("GitHub API execution is not implemented yet")]
     NotImplemented,
 }
