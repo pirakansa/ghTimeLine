@@ -8,6 +8,7 @@ pub(super) enum ActionIcon {
     MarkUnread,
     Bookmark(bool),
     Archive(bool),
+    Done(bool),
 }
 
 pub(super) fn action_icon_button(
@@ -62,6 +63,25 @@ fn draw_action_icon(
         ActionIcon::MarkUnread => draw_mark_unread_icon(painter, rect, color),
         ActionIcon::Bookmark(active) => draw_bookmark_icon(painter, rect, color, active),
         ActionIcon::Archive(active) => draw_archive_icon(painter, rect, color, active),
+        ActionIcon::Done(active) => {
+            let stroke = egui::Stroke::new(stroke_width(rect, 0.1), color);
+            painter.rect_stroke(
+                rect.shrink(rect.width() * 0.08),
+                2.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            if active {
+                painter.add(egui::Shape::line(
+                    vec![
+                        lerp_point(rect, 0.24, 0.52),
+                        lerp_point(rect, 0.44, 0.70),
+                        lerp_point(rect, 0.76, 0.30),
+                    ],
+                    stroke,
+                ));
+            }
+        }
     }
 }
 

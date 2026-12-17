@@ -1,8 +1,8 @@
 use rusqlite::{params, OptionalExtension};
 
-use super::now_rfc3339;
+use super::{github_updated_at_advanced, now_rfc3339};
 use crate::models::LibraryView;
-use crate::storage::{Result, Storage};
+use crate::storage::{Result, Storage, StorageError};
 
 impl Storage {
     pub fn record_saved_query_match(
@@ -43,7 +43,7 @@ impl Storage {
                AND stream_item_id IN (
                    SELECT stream_item_id
                    FROM item_state
-                   WHERE is_unread = 1 AND is_archived = 0
+                   WHERE is_unread = 1 AND is_archived = 0 AND done_at_remote_update IS NULL
                )",
         )?;
         let rows = statement.query_map([saved_query_id], |row| row.get::<_, i64>(0))?;
@@ -107,6 +107,7 @@ impl Storage {
              SET is_unread = 0, read_at = ?1, unread_at = NULL, updated_at = ?1
              WHERE is_unread = 1
                AND is_archived = 0
+               AND done_at_remote_update IS NULL
                AND stream_item_id IN (
                    SELECT stream_item_id
                    FROM saved_query_matches
@@ -178,6 +179,34 @@ impl Storage {
         Ok(())
     }
 
+    pub fn mark_done(&self, stream_item_id: i64, displayed_timestamp: &str) -> Result<()> {
+        self.with_immediate_transaction(|storage| {
+            let current_timestamp = storage.connection().query_row(
+                "SELECT updated_at_github FROM stream_items WHERE id = ?1",
+                [stream_item_id],
+                |row| row.get::<_, String>(0),
+            )?;
+            if github_updated_at_advanced(displayed_timestamp, &current_timestamp) {
+                return Err(StorageError::ItemUpdatedBeforeDone);
+            }
+            storage.set_done_baseline(stream_item_id, Some(displayed_timestamp))
+        })
+    }
+
+    pub fn undo_done(&self, stream_item_id: i64) -> Result<()> {
+        self.set_done_baseline(stream_item_id, None)
+    }
+
+    fn set_done_baseline(&self, stream_item_id: i64, baseline: Option<&str>) -> Result<()> {
+        self.connection().execute(
+            "UPDATE item_state
+             SET done_at_remote_update = ?1, updated_at = ?2
+             WHERE stream_item_id = ?3",
+            params![baseline, now_rfc3339(), stream_item_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_archived(&self, stream_item_id: i64, archived: bool) -> Result<()> {
         let now = now_rfc3339();
         let archived_at = if archived { Some(now.as_str()) } else { None };
@@ -193,8 +222,9 @@ impl Storage {
 
 fn library_state_clause(library: LibraryView) -> &'static str {
     match library {
-        LibraryView::Inbox => "is_archived = 0",
+        LibraryView::Inbox => "is_archived = 0 AND done_at_remote_update IS NULL",
         LibraryView::Bookmark => "is_bookmarked = 1 AND is_archived = 0",
         LibraryView::Archived => "is_archived = 1",
+        LibraryView::Done => "done_at_remote_update IS NOT NULL",
     }
 }

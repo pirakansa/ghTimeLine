@@ -264,6 +264,7 @@ mod tests {
             is_unread: true,
             is_bookmarked: false,
             is_archived: false,
+            is_done: false,
         }
     }
 }

@@ -54,7 +54,9 @@ impl GhStreamApp {
                 stream::ItemAction::MarkRead(id)
                 | stream::ItemAction::MarkUnread(id)
                 | stream::ItemAction::Bookmark(id, _)
-                | stream::ItemAction::Archive(id, _) => id,
+                | stream::ItemAction::Archive(id, _)
+                | stream::ItemAction::MarkDone { id, .. }
+                | stream::ItemAction::UndoDone(id) => id,
                 stream::ItemAction::Open { .. } => unreachable!(),
             };
             let result = match action {
@@ -63,6 +65,11 @@ impl GhStreamApp {
                 stream::ItemAction::Bookmark(id, bookmarked) => {
                     runtime.storage.set_bookmarked(id, bookmarked)
                 }
+                stream::ItemAction::MarkDone {
+                    id,
+                    updated_at_github,
+                } => runtime.storage.mark_done(id, &updated_at_github),
+                stream::ItemAction::UndoDone(id) => runtime.storage.undo_done(id),
                 stream::ItemAction::Archive(id, archived) => {
                     runtime.storage.set_archived(id, archived)
                 }

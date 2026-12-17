@@ -13,12 +13,13 @@ The primary UI is a two-pane layout:
 
 Library entries:
 
-- Inbox: distinct non-archived items across enabled saved queries
+- Inbox: distinct items that are neither archived nor Done across enabled saved queries
 - Bookmark: distinct bookmarked, non-archived items across enabled saved queries
 - Archived: distinct archived items across enabled saved queries
+- Done: distinct completed items across enabled saved queries
 
-Saved query views show items matched to that query and exclude archived items by
-default.
+Saved-query views, filter streams, their unread counts, and their bulk read
+actions exclude archived and Done items.
 
 Filter stream views are local child views under a saved query. They reuse the
 parent saved query's cached matches and apply an additional SQLite-backed local
@@ -127,10 +128,29 @@ library view. Archived unread items are excluded from saved query unread badges.
 Library entries and saved queries with unread items provide **Mark all as read**
 from their context menus. For Library entries, the action marks unread items
 across enabled saved queries within the selected library scope. **Inbox** and
-**Bookmark** exclude archived items; **Archived** marks archived unread items.
+**Bookmark** exclude archived items. **Inbox** also excludes Done items.
+**Archived** and **Done** affect the items shown in their respective views.
 
-Filter streams also provide **Mark all as read** for unread, non-archived items
+Filter streams also provide **Mark all as read** for unread items
 visible within that filter stream.
+
+### Done state
+
+**Mark Done** records the displayed item's remote update timestamp. If a newer
+update is waiting behind the refresh banner, the action leaves Done unchanged
+and asks the user to show the updates. Marking an item Done preserves
+its read, bookmark, and archive state. **Undo Done** clears the recorded
+timestamp without changing those states. Bookmarked or archived items can
+appear in those views and in Done at the same time under the existing
+Bookmark and Archived rules.
+
+An incoming remote update strictly newer than the recorded timestamp clears
+Done and marks the item unread. Repeated results, older results, and enrichment
+without a newer remote timestamp leave Done intact. A still-archived item
+remains outside Inbox after Done is cleared.
+
+Done is persisted in SQLite across restarts and is lost if the database is
+deleted. Saved-query export and import do not transfer Done state.
 
 ## Preferences And Status
 

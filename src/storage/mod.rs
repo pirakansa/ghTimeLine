@@ -16,6 +16,8 @@ pub enum StorageError {
     Database(#[from] rusqlite::Error),
     #[error("invalid local filter: {0}")]
     InvalidFilter(String),
+    #[error("This item has a newer update. Select Show updates before marking it Done")]
+    ItemUpdatedBeforeDone,
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;

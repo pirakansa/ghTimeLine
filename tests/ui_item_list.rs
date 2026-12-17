@@ -51,6 +51,14 @@ fn item_list_action_buttons_emit_item_events() {
         Some(StreamEvent::ItemAction(ItemAction::Archive(42, true)))
     ));
 
+    harness.state_mut().event = None;
+    harness.get_by_label("Mark Done").click();
+    harness.run_steps(10);
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::MarkDone { id: 42, .. }))
+    ));
+
     harness = Harness::new_ui_state(
         |ui, state: &mut ItemListHarness| {
             components::item_list::show(

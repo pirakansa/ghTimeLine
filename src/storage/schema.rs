@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::Result;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 pub fn migrate(connection: &Connection) -> Result<()> {
     let version =
@@ -25,6 +25,10 @@ pub fn migrate(connection: &Connection) -> Result<()> {
         }
         if (6..7).contains(&version) {
             migrate_project_v2_source(connection)?;
+        }
+        if version < 8 && !column_exists(connection, "item_state", "done_at_remote_update")? {
+            connection
+                .execute_batch("ALTER TABLE item_state ADD COLUMN done_at_remote_update TEXT;")?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -201,6 +205,7 @@ CREATE TABLE item_state (
     unread_at TEXT,
     bookmarked_at TEXT,
     archived_at TEXT,
+    done_at_remote_update TEXT,
     updated_at TEXT NOT NULL
 );
 
@@ -372,6 +377,46 @@ mod tests {
     use rusqlite::Connection;
 
     use super::{migrate, V3_SCHEMA};
+
+    #[test]
+    fn v7_schema_adds_done_state_without_changing_existing_flags() {
+        let connection = Connection::open_in_memory().expect("connection");
+        connection
+            .execute_batch(&V3_SCHEMA.replace("    done_at_remote_update TEXT,\n", ""))
+            .expect("v7 schema");
+        connection
+            .pragma_update(None, "user_version", 7)
+            .expect("v7 version");
+        connection
+            .pragma_update(None, "foreign_keys", "OFF")
+            .expect("fixture setup");
+        connection
+            .execute(
+                "INSERT INTO item_state (
+                    stream_item_id, is_unread, is_bookmarked, is_archived, updated_at
+                 ) VALUES (1, 0, 1, 1, '2026-05-27T00:00:00Z')",
+                [],
+            )
+            .expect("existing item state");
+
+        migrate(&connection).expect("migration");
+        let flags = connection
+            .query_row(
+                "SELECT is_unread, is_bookmarked, is_archived, done_at_remote_update
+                 FROM item_state WHERE stream_item_id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, bool>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, bool>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .expect("migrated flags");
+        assert_eq!(flags, (false, true, true, None));
+    }
 
     #[test]
     fn v5_schema_migrates_existing_rows_and_accepts_discussion_types() {
