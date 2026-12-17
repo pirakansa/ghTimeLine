@@ -8,7 +8,6 @@ use crate::models::{AppConfig, SavedQuery, StreamSource};
 use crate::storage::items::{StreamItemSave, StreamItemUpsert};
 use crate::storage::{Storage, StorageError};
 
-const ISSUE_SEARCH_PAGE: u16 = 1;
 const DELTA_SEARCH_OVERLAP_SECONDS: i64 = 60;
 
 #[derive(Debug, Error)]
@@ -155,14 +154,11 @@ fn fetch_saved_query_items(
             let last_successful_sync_at =
                 storage.saved_query_last_successful_sync_at(saved_query.id)?;
             let query = issue_search_query(&saved_query.query, last_successful_sync_at.as_deref());
-            github::rest::fetch_issues_and_pull_requests_page(
+            github::rest::fetch_issues_and_pull_requests_for_sync(
                 &config.host,
                 &config.auth.pat,
                 &query,
-                ISSUE_SEARCH_PAGE,
-                github::rest::SEARCH_PER_PAGE,
             )
-            .map(|page| page.items)
         }
         StreamSource::Discussion => github::discussion::fetch_discussions(
             &config.host,

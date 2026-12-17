@@ -13,7 +13,9 @@ stays in place and an update banner appears. Select **Show updates** when you
 are ready to display the refreshed list.
 
 If authentication, network, or API errors happen during refresh, previously
-stored items remain visible.
+stored items remain visible. If an issue or pull request search matches more
+than 1,000 results, narrow the saved query or split it into smaller queries.
+For a temporary search error, retry **Refresh**.
 
 ## Automatic Polling
 

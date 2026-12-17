@@ -119,6 +119,140 @@ fn refresh_fetches_recently_updated_items_first() {
 }
 
 #[test]
+fn refresh_persists_items_from_later_search_pages() {
+    let server = Server::run();
+    let mut results = paged_search_response();
+    let second_page = json!({
+        "total_count": 101,
+        "incomplete_results": false,
+        "items": results["items"].as_array_mut().expect("items").split_off(100),
+    });
+    expect_search_page(&server, "1", results);
+    expect_search_page(&server, "2", second_page);
+
+    let config = config_for_server(&server);
+    let storage = Storage::in_memory().expect("storage");
+    let host_id = storage.ensure_host(&config.host).expect("host");
+    let id = storage
+        .add_saved_query(host_id, "PRs", "is:pr")
+        .expect("query");
+    let query = storage
+        .list_saved_queries(host_id)
+        .expect("queries")
+        .remove(0);
+    let stats = sync::refresh_saved_query(&config, &storage, host_id, &query).expect("refresh");
+
+    assert_eq!(stats.processed_count, 101);
+    let items = storage
+        .list_items_for_saved_query(id, None, None, SortOrder::UpdatedDesc)
+        .expect("items");
+    assert_eq!(items.len(), 101);
+    assert!(items.iter().any(|item| item.number == 101));
+    assert!(storage
+        .saved_query_last_successful_sync_at(id)
+        .expect("cursor")
+        .is_some());
+}
+
+#[test]
+fn refresh_keeps_the_cursor_and_cache_when_search_results_are_partial() {
+    let fixture = paged_search_response();
+    let page_two = |item_index: usize, incomplete| {
+        json!({
+            "total_count": 101,
+            "incomplete_results": incomplete,
+            "items": [fixture["items"][item_index]],
+        })
+    };
+    for (page_one_total, second_page, expected_error) in [
+        (101, Some((200, page_two(99, false))), "same item appeared"),
+        (
+            101,
+            Some((200, page_two(100, true))),
+            "GitHub reported incomplete results",
+        ),
+        (101, Some((503, json!({}))), "503"),
+        (1_001, None, "more than 1,000 results match"),
+    ] {
+        let server = Server::run();
+        let mut results = fixture.clone();
+        results["items"]
+            .as_array_mut()
+            .expect("items")
+            .truncate(100);
+        results["total_count"] = json!(page_one_total);
+        expect_search_page(&server, "1", results);
+        if let Some((status, body)) = second_page {
+            expect_search_page_response(&server, "2", status, body);
+        }
+
+        let config = config_for_server(&server);
+        let storage = Storage::in_memory().expect("storage");
+        let host_id = storage.ensure_host(&config.host).expect("host");
+        let id = storage
+            .add_saved_query(host_id, "PRs", "is:pr")
+            .expect("query");
+        storage.connection().execute(
+            "UPDATE saved_queries SET last_successful_sync_at = '2026-05-25T12:00:00Z' WHERE id = ?1",
+            [id],
+        ).expect("previous cursor");
+        let queries = storage.list_saved_queries(host_id).expect("queries");
+
+        let result = sync::refresh_saved_queries(&config, &storage, host_id, &queries)
+            .remove(0)
+            .1;
+        let error = result.expect_err("incomplete refresh").to_string();
+        assert!(
+            error.contains(expected_error),
+            "expected {expected_error:?} in {error:?}"
+        );
+        assert_eq!(
+            storage
+                .saved_query_last_successful_sync_at(id)
+                .expect("cursor")
+                .as_deref(),
+            Some("2026-05-25T12:00:00Z")
+        );
+        assert!(storage
+            .list_items_for_saved_query(id, None, None, SortOrder::UpdatedDesc)
+            .expect("items")
+            .is_empty());
+    }
+}
+
+fn paged_search_response() -> serde_json::Value {
+    let mut results = search_response_with_pull_requests(101);
+    // These fixtures exercise REST without making GraphQL enrichment requests.
+    for item in results["items"].as_array_mut().expect("items") {
+        item["node_id"] = serde_json::Value::Null;
+    }
+    results
+}
+
+fn expect_search_page(server: &Server, page: &'static str, results: serde_json::Value) {
+    expect_search_page_response(server, page, 200, results);
+}
+
+fn expect_search_page_response(
+    server: &Server,
+    page: &'static str,
+    status: u16,
+    results: serde_json::Value,
+) {
+    server.expect(
+        Expectation::matching(all_of![
+            request::method_path("GET", "/search/issues"),
+            request::query(url_decoded(contains(("page", page)))),
+        ])
+        .respond_with(
+            status_code(status)
+                .insert_header("Content-Type", "application/json")
+                .body(results.to_string()),
+        ),
+    );
+}
+
+#[test]
 fn refresh_uses_saved_query_last_successful_sync_at_for_delta_search() {
     let server = Server::run();
     server.expect(

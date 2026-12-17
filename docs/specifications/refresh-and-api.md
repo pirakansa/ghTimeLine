@@ -26,7 +26,14 @@ flow.
 - REST Search discovery always requests results ordered by most recently updated
   first (`sort=updated&order=desc`) so display preferences do not displace
   newly updated items from the fetched page.
-- REST Search discovery requests the first page with `per_page=100&page=1`.
+- REST Search discovery requests consecutive pages of up to 100 results. It
+  rejects results when GitHub reports an incomplete search, the count exceeds
+  1,000, or pagination returns inconsistent counts or duplicate items.
+- A failed page fails discovery for the entire saved query. No items from that
+  attempt are saved and its previous sync timestamp remains in effect.
+- GitHub does not provide a snapshot across search pages. The consistency
+  checks catch some changes during pagination, and the existing delta overlap
+  helps pick up updates that occur during a refresh.
 - After an issue and pull request saved query has a successful sync timestamp,
   refresh appends an `updated:>=TIMESTAMP` qualifier to that saved query's base
   GitHub Search query. The timestamp is the discovery start time of the last successfully persisted
