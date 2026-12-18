@@ -27,7 +27,7 @@ impl Storage {
         };
         let mut sql = item_select_sql(
             "JOIN saved_query_matches m ON m.stream_item_id = i.id",
-            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL",
+            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL",
             "",
             options,
             &mut params,
@@ -128,7 +128,7 @@ impl Storage {
         };
         let sql = item_count_sql(
             "JOIN saved_query_matches m ON m.stream_item_id = i.id",
-            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL",
+            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL",
             options,
             &mut params,
         )?;
@@ -148,7 +148,7 @@ impl Storage {
         let mut params = vec![Value::Integer(saved_query_id)];
         let sql = item_ids_sql(
             "JOIN saved_query_matches m ON m.stream_item_id = i.id",
-            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL",
+            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL",
             ItemListOptions {
                 filter,
                 local_filter_query,
@@ -225,6 +225,7 @@ impl Storage {
                 is_bookmarked: row.get::<_, i64>(20)? == 1,
                 is_archived: row.get::<_, i64>(21)? == 1,
                 is_done: row.get(22)?,
+                snoozed_until: row.get(23)?,
             })
         })?;
         let mut items = rows
@@ -271,7 +272,7 @@ impl Storage {
     ) -> Result<Vec<StreamItem>> {
         self.query_items_by_ids(
             "JOIN saved_query_matches m ON m.stream_item_id = i.id",
-            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL",
+            "m.saved_query_id = ? AND s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL",
             vec![Value::Integer(saved_query_id)],
             item_ids,
             options,
@@ -347,10 +348,13 @@ impl Storage {
 
 fn library_where_clause(library: LibraryView) -> String {
     let library_clause = match library {
-        LibraryView::Inbox => "s.is_archived = 0 AND s.done_at_remote_update IS NULL",
+        LibraryView::Inbox => {
+            "s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL"
+        }
         LibraryView::Bookmark => "s.is_bookmarked = 1 AND s.is_archived = 0",
         LibraryView::Archived => "s.is_archived = 1",
         LibraryView::Done => "s.done_at_remote_update IS NOT NULL",
+        LibraryView::Snoozed => "s.snoozed_until IS NOT NULL",
     };
     format!(
         "i.host_id = ?1 AND EXISTS (
@@ -404,7 +408,8 @@ fn item_select_sql(
             s.is_unread,
             s.is_bookmarked,
             s.is_archived,
-            s.done_at_remote_update IS NOT NULL
+            s.done_at_remote_update IS NOT NULL,
+            s.snoozed_until
          FROM stream_items i
          JOIN item_state s ON s.stream_item_id = i.id
          {extra_join}

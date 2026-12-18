@@ -57,6 +57,7 @@ pub struct StreamItem {
     pub is_bookmarked: bool,
     pub is_archived: bool,
     pub is_done: bool,
+    pub snoozed_until: Option<i64>,
 }
 
 impl StreamItem {

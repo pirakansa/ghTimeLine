@@ -19,7 +19,7 @@ The local SQLite database stores:
 - Saved query sync metadata such as last success time and last error
 - Materialized stream items
 - Query-to-item matches
-- Local unread, bookmark, archive, and Done state
+- Local unread, bookmark, archive, Done, and snooze state
 - Cached GitHub-derived metadata used for rendering
 
 The database must not store the Personal Access Token.

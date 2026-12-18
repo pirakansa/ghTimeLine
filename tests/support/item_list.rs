@@ -60,6 +60,7 @@ pub fn sample_stream_item() -> StreamItem {
         is_bookmarked: false,
         is_archived: false,
         is_done: false,
+        snoozed_until: None,
     }
 }
 

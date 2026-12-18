@@ -21,7 +21,7 @@ impl Storage {
         Ok(self.connection().query_row(
             "SELECT
                 COUNT(DISTINCT CASE
-                    WHEN s.is_unread = 1 AND s.is_archived = 0 AND s.done_at_remote_update IS NULL THEN i.id
+                    WHEN s.is_unread = 1 AND s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL THEN i.id
                 END) AS inbox_unread_count,
                 COUNT(DISTINCT CASE
                     WHEN s.is_unread = 1 AND s.is_bookmarked = 1 AND s.is_archived = 0 THEN i.id
@@ -31,7 +31,10 @@ impl Storage {
                 END) AS archived_unread_count,
                 COUNT(DISTINCT CASE
                     WHEN s.is_unread = 1 AND s.done_at_remote_update IS NOT NULL THEN i.id
-                END) AS done_unread_count
+                END) AS done_unread_count,
+                COUNT(DISTINCT CASE
+                    WHEN s.is_unread = 1 AND s.snoozed_until IS NOT NULL THEN i.id
+                END) AS snoozed_unread_count
              FROM stream_items i
              JOIN item_state s ON s.stream_item_id = i.id
              JOIN saved_query_matches m ON m.stream_item_id = i.id
@@ -44,6 +47,7 @@ impl Storage {
                     bookmark_unread_count: row.get(1)?,
                     archived_unread_count: row.get(2)?,
                     done_unread_count: row.get(3)?,
+                    snoozed_unread_count: row.get(4)?,
                 })
             },
         )?)
@@ -61,7 +65,7 @@ impl Storage {
                 q.enabled,
                 q.position,
                 COUNT(DISTINCT CASE
-                    WHEN s.is_unread = 1 AND s.is_archived = 0 AND s.done_at_remote_update IS NULL THEN i.id
+                    WHEN s.is_unread = 1 AND s.is_archived = 0 AND s.done_at_remote_update IS NULL AND s.snoozed_until IS NULL THEN i.id
                 END) AS unread_count
              FROM saved_queries q
              LEFT JOIN saved_query_matches m ON m.saved_query_id = q.id

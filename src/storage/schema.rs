@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::Result;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 pub fn migrate(connection: &Connection) -> Result<()> {
     let version =
@@ -30,8 +30,15 @@ pub fn migrate(connection: &Connection) -> Result<()> {
             connection
                 .execute_batch("ALTER TABLE item_state ADD COLUMN done_at_remote_update TEXT;")?;
         }
+        if version < 9 && !column_exists(connection, "item_state", "snoozed_until")? {
+            connection.execute_batch("ALTER TABLE item_state ADD COLUMN snoozed_until INTEGER;")?;
+        }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_item_state_snoozed_until
+         ON item_state(snoozed_until) WHERE snoozed_until IS NOT NULL;",
+    )?;
     Ok(())
 }
 
@@ -206,6 +213,7 @@ CREATE TABLE item_state (
     bookmarked_at TEXT,
     archived_at TEXT,
     done_at_remote_update TEXT,
+    snoozed_until INTEGER,
     updated_at TEXT NOT NULL
 );
 
@@ -382,7 +390,11 @@ mod tests {
     fn v7_schema_adds_done_state_without_changing_existing_flags() {
         let connection = Connection::open_in_memory().expect("connection");
         connection
-            .execute_batch(&V3_SCHEMA.replace("    done_at_remote_update TEXT,\n", ""))
+            .execute_batch(
+                &V3_SCHEMA
+                    .replace("    done_at_remote_update TEXT,\n", "")
+                    .replace("    snoozed_until INTEGER,\n", ""),
+            )
             .expect("v7 schema");
         connection
             .pragma_update(None, "user_version", 7)
@@ -416,6 +428,44 @@ mod tests {
             )
             .expect("migrated flags");
         assert_eq!(flags, (false, true, true, None));
+    }
+
+    #[test]
+    fn v8_schema_adds_snooze_deadline_and_index() {
+        let connection = Connection::open_in_memory().expect("connection");
+        connection
+            .execute_batch(&V3_SCHEMA.replace("    snoozed_until INTEGER,\n", ""))
+            .expect("v8 schema");
+        connection
+            .pragma_update(None, "user_version", 8)
+            .expect("v8 version");
+        connection
+            .pragma_update(None, "foreign_keys", "OFF")
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO item_state (stream_item_id, updated_at, done_at_remote_update)
+                 VALUES (1, '2026-05-27T00:00:00Z', '2026-05-26T00:00:00Z')",
+                [],
+            )
+            .expect("existing done state");
+
+        migrate(&connection).expect("migration");
+        let flags = connection
+            .query_row(
+                "SELECT done_at_remote_update, snoozed_until FROM item_state
+                 WHERE stream_item_id = 1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)),
+            )
+            .expect("migrated state");
+        assert_eq!(flags, ("2026-05-26T00:00:00Z".to_owned(), None));
+        connection
+            .prepare(
+                "SELECT snoozed_until FROM item_state INDEXED BY idx_item_state_snoozed_until
+                      WHERE snoozed_until IS NOT NULL",
+            )
+            .expect("snooze index");
     }
 
     #[test]

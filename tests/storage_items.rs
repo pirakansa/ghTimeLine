@@ -1433,3 +1433,87 @@ fn marking_an_item_done_does_not_hide_an_unseen_update() {
     assert_eq!(inbox.len(), 1);
     assert!(inbox[0].is_unread);
 }
+
+#[test]
+fn snooze_expires_at_its_deadline_without_changing_read_or_bookmark_state() {
+    let storage = Storage::in_memory().expect("storage");
+    let config = AppConfig::default_with_pat("token".to_owned());
+    let host_id = storage.ensure_host(&config.host).expect("host");
+    let query_id = storage
+        .add_saved_query(host_id, "Mine", "assignee:@me")
+        .expect("query");
+    let mut item = sample_item(host_id);
+    let id = storage.upsert_stream_item(&item).expect("item").id;
+    storage
+        .record_saved_query_match(query_id, id, None)
+        .expect("match");
+    storage.set_bookmarked(id, true).expect("bookmark");
+    storage.set_read_state(id, false).expect("read");
+    let deadline = 1000;
+    storage.snooze_item(id, deadline).expect("snooze");
+
+    let library = |view| {
+        storage
+            .list_items_for_library(host_id, view, None, None, SortOrder::UpdatedDesc)
+            .expect("library")
+    };
+    assert!(library(LibraryView::Inbox).is_empty());
+    assert_eq!(
+        library(LibraryView::Snoozed)[0].snoozed_until,
+        Some(deadline)
+    );
+    assert!(library(LibraryView::Bookmark)[0].is_bookmarked);
+    assert_eq!(storage.next_snooze_deadline().unwrap(), Some(deadline));
+    assert!(storage.expire_snoozes(deadline - 1).unwrap().is_empty());
+
+    item.updated_at_github = "2030-01-01T00:00:00Z".to_owned();
+    storage.upsert_stream_item(&item).expect("remote update");
+    assert!(library(LibraryView::Inbox).is_empty());
+    assert!(library(LibraryView::Snoozed)[0].is_unread);
+    assert_eq!(
+        storage.list_saved_queries(host_id).unwrap()[0].unread_count,
+        0
+    );
+    assert_eq!(storage.mark_saved_query_read(query_id).unwrap(), 0);
+    assert_eq!(storage.expire_snoozes(deadline).unwrap(), vec![id]);
+    assert!(library(LibraryView::Snoozed).is_empty());
+    assert!(library(LibraryView::Inbox)[0].is_unread);
+    assert!(library(LibraryView::Inbox)[0].is_bookmarked);
+    assert_eq!(storage.next_snooze_deadline().unwrap(), None);
+}
+
+#[test]
+fn done_cancels_snooze_and_archive_survives_expiry() {
+    let storage = Storage::in_memory().expect("storage");
+    let config = AppConfig::default_with_pat("token".to_owned());
+    let host_id = storage.ensure_host(&config.host).expect("host");
+    let item = sample_item(host_id);
+    let id = storage.upsert_stream_item(&item).expect("item").id;
+    storage.snooze_item(id, 1000).expect("snooze");
+    storage
+        .mark_done(id, &item.updated_at_github)
+        .expect("done");
+    assert_eq!(storage.next_snooze_deadline().unwrap(), None);
+    assert!(storage.snooze_item(id, 1000).is_err());
+
+    storage.undo_done(id).expect("undo done");
+    storage.snooze_item(id, 1000).expect("snooze");
+    storage.set_archived(id, true).expect("archive");
+    storage.undo_snooze(id).expect("undo snooze");
+    assert_eq!(storage.next_snooze_deadline().unwrap(), None);
+    assert!(storage.snooze_item(id, 1000).is_err());
+
+    storage.set_archived(id, false).expect("unarchive");
+    storage.snooze_item(id, 1000).expect("snooze");
+    storage.set_archived(id, true).expect("archive");
+    assert_eq!(storage.expire_snoozes(1000).unwrap(), vec![id]);
+    let archived: bool = storage
+        .connection()
+        .query_row(
+            "SELECT is_archived FROM item_state WHERE stream_item_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(archived);
+}

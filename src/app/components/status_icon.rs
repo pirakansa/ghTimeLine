@@ -265,6 +265,7 @@ mod tests {
             is_bookmarked: false,
             is_archived: false,
             is_done: false,
+            snoozed_until: None,
         }
     }
 }

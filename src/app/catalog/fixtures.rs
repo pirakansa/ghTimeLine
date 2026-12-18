@@ -70,6 +70,7 @@ fn sample_item(id: i64) -> StreamItem {
         is_bookmarked: variant == 2,
         is_archived: variant == 4,
         is_done: false,
+        snoozed_until: None,
     }
 }
 
@@ -122,6 +123,12 @@ pub(super) fn seed(storage: &Storage, host_id: i64) -> Result<()> {
         storage.set_read_state(saved.id, item.is_unread)?;
         storage.set_bookmarked(saved.id, item.is_bookmarked)?;
         storage.set_archived(saved.id, item.is_archived)?;
+        if id == 6 {
+            storage.snooze_item(
+                saved.id,
+                (chrono::Utc::now() + chrono::TimeDelta::hours(24)).timestamp(),
+            )?;
+        }
     }
     refresh_matches(storage, host_id)
 }

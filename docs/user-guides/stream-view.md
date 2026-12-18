@@ -13,16 +13,17 @@ The main window uses two panes:
 
 The library section contains:
 
-- **Inbox**: items that are neither archived nor Done across enabled saved queries
+- **Inbox**: items that are neither archived, Done, nor snoozed across enabled saved queries
 - **Bookmark**: bookmarked, non-archived items across enabled saved queries
 - **Archived**: archived items across enabled saved queries
 - **Done**: items marked Done across enabled saved queries
+- **Snoozed**: items snoozed across enabled saved queries
 
 Saved queries can also contain **filter streams**. A filter stream reuses the
 parent saved query's locally cached items and adds another local filter layer,
 so opening it does not create extra GitHub traffic by itself.
 
-Each saved query entry shows its unread count. Archived and Done items are
+Each saved query entry shows its unread count. Archived, Done, and snoozed items are
 excluded.
 
 Right-click a Library entry or saved query with unread items and select
@@ -111,6 +112,7 @@ The list supports direct actions:
 - **Remove bookmark**
 - **Archive**
 - **Mark Done** or **Undo Done**
+- **Snooze** or **Undo Snooze**
 - **Open**
 
 **Open** launches the item URL in the system default web browser. The app does
@@ -124,6 +126,16 @@ select **Show updates** before marking the item Done.
 When a later sync finds a newer update, the item leaves Done and becomes unread.
 Archived items stay archived, and bookmarked items remain bookmarked. Done state
 is local to this database and is lost if the database is deleted.
+
+Use **Snooze** on an active item to hide it from Inbox and query streams for
+one hour, 24 hours, or one week. Find it in **Snoozed**, where the deadline is
+shown in UTC and **Undo Snooze** returns it early. A snoozed item returns when
+its deadline passes, even if no GitHub query runs. If **Show updates** is
+already visible, use it to see returning items in the refreshed list.
+
+Snoozing keeps the current read and bookmark state. Marking the item Done
+cancels snooze. If you archive it while it is snoozed, it stays archived
+after the deadline. Snooze state is local to the database.
 
 ## Status Messages
 
