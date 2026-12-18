@@ -339,7 +339,7 @@ fn item_list_places_following_item_below_a_measured_tall_item() {
 }
 
 #[test]
-fn item_list_scroll_reset_returns_virtualized_list_to_first_item() {
+fn item_list_scroll_reset_waits_for_a_populated_list() {
     let items = (0..20)
         .map(|index| {
             let mut item = sample_stream_item();
@@ -375,9 +375,14 @@ fn item_list_scroll_reset_returns_virtualized_list_to_first_item() {
     harness.run();
     assert!(harness.query_by_label("Item 0").is_none());
 
+    let items = std::mem::take(&mut harness.state_mut().items);
     harness.state_mut().reset_scroll_to_top = true;
     harness.run();
+    harness.get_by_label("0 items");
+    assert!(harness.state().reset_scroll_to_top);
 
+    harness.state_mut().items = items;
+    harness.run();
     harness.get_by_label("Item 0");
     assert!(!harness.state().reset_scroll_to_top);
 }

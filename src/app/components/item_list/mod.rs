@@ -38,18 +38,18 @@ pub fn show(
     reset_scroll_to_top: &mut bool,
     event: &mut Option<StreamEvent>,
 ) {
-    let mut scroll_area = egui::ScrollArea::vertical();
-    if std::mem::take(reset_scroll_to_top) {
-        state.clear_selection();
-        scroll_area = scroll_area.vertical_scroll_offset(0.0);
-    }
-
     if items.is_empty() {
         state.clear_selection();
         ui.centered_and_justified(|ui| {
             ui.label("0 items");
         });
         return;
+    }
+
+    let mut scroll_area = egui::ScrollArea::vertical();
+    if std::mem::take(reset_scroll_to_top) {
+        state.clear_selection();
+        scroll_area = scroll_area.vertical_scroll_offset(0.0);
     }
 
     let (mut selected, selection_replaced) = state.reconcile_selection(items);
