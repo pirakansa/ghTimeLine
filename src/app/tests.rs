@@ -934,3 +934,60 @@ fn import_completion_handles_empty_and_nonempty_definitions_consistently() {
         assert_eq!(runtime.library_counts.inbox_unread_count, 0);
     }
 }
+
+#[test]
+fn snooze_deadline_repaints_and_returns_an_item_without_refresh() {
+    let (mut app, item_id) = app_with_one_item();
+    app.select(Selection::Library(LibraryView::Inbox));
+    let now = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+    let AppMode::Main(runtime) = &app.mode else {
+        panic!("app should be in main mode");
+    };
+    runtime.storage.snooze_item(item_id, 1_020).unwrap();
+    app.reload_current_view();
+    assert_items_len(&app, 0);
+
+    let ctx = egui::Context::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    ctx.set_request_repaint_callback(move |info| tx.send(info.delay).unwrap());
+    app.maintain_snoozes(&ctx, now);
+    // egui schedules the repaint slightly early by subtracting its predicted frame time.
+    let delay = rx.try_recv().expect("scheduled repaint");
+    assert!(
+        (std::time::Duration::from_secs(19)..=std::time::Duration::from_secs(20)).contains(&delay)
+    );
+    assert_items_len(&app, 0);
+
+    app.maintain_snoozes(&ctx, now + chrono::TimeDelta::seconds(20));
+    assert_items_len(&app, 1);
+}
+
+#[test]
+fn expired_snooze_joins_existing_pending_updates() {
+    let (mut app, item_id) = app_with_one_item();
+    let Selection::SavedQuery(query_id) = app.stream.selection else {
+        panic!("app should select saved query");
+    };
+    let AppMode::Main(runtime) = &app.mode else {
+        panic!("app should be in main mode");
+    };
+    runtime.storage.snooze_item(item_id, 1_000).unwrap();
+    app.reload_current_view();
+    assert_items_len(&app, 0);
+
+    let inserted_item_id = insert_item_into_query(
+        &mut app,
+        query_id,
+        sample_item_with_number(100, "Fresh item", "2026-05-24T00:00:00+00:00"),
+    );
+    app.defer_current_view_updates(&[inserted_item_id]);
+
+    let now = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+    app.maintain_snoozes(&egui::Context::default(), now);
+    assert_items_len(&app, 0);
+    assert_eq!(app.stream.pending_remote_item_ids.len(), 2);
+    assert!(app.stream.pending_remote_item_ids.contains(&item_id));
+
+    app.reload_current_view();
+    assert_items_len(&app, 2);
+}

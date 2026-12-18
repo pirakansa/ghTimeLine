@@ -18,6 +18,8 @@ pub enum StorageError {
     InvalidFilter(String),
     #[error("This item has a newer update. Select Show updates before marking it Done")]
     ItemUpdatedBeforeDone,
+    #[error("Only active items can be snoozed")]
+    ItemCannotBeSnoozed,
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;

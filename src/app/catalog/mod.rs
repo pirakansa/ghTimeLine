@@ -36,6 +36,7 @@ impl CatalogApp {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        self.app.maintain_snoozes(ui.ctx(), chrono::Utc::now());
         if let Some(effect) = self.app.show(ui) {
             if let Err(error) = self.execute_effect(effect) {
                 GhStreamApp::replace_status_error(

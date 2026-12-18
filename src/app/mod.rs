@@ -11,6 +11,7 @@ mod refresh;
 mod saved_query_crud;
 mod saved_query_transfer;
 pub mod screens;
+mod snooze;
 mod view;
 
 use std::path::PathBuf;
@@ -284,6 +285,7 @@ impl Default for GhStreamApp {
 impl eframe::App for GhStreamApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_refresh_result();
+        self.maintain_snoozes(ctx, chrono::Utc::now());
         self.maybe_poll(ctx);
     }
 

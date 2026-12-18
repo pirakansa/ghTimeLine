@@ -105,7 +105,36 @@ pub enum ItemAction {
     Archive(i64, bool),
     MarkDone { id: i64, updated_at_github: String },
     UndoDone(i64),
+    Snooze(i64, SnoozeDuration),
+    UndoSnooze(i64),
     Open { id: i64, url: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnoozeDuration {
+    Hour,
+    Day,
+    Week,
+}
+
+impl SnoozeDuration {
+    pub(in crate::app) const ALL: [Self; 3] = [Self::Hour, Self::Day, Self::Week];
+
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::Hour => "1 hour",
+            Self::Day => "24 hours",
+            Self::Week => "1 week",
+        }
+    }
+
+    pub(in crate::app) fn seconds(self) -> i64 {
+        match self {
+            Self::Hour => 3_600,
+            Self::Day => 86_400,
+            Self::Week => 604_800,
+        }
+    }
 }
 
 pub(in crate::app) fn show(

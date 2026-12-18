@@ -86,6 +86,40 @@ fn item_list_action_buttons_emit_item_events() {
 }
 
 #[test]
+fn snooze_menu_emits_a_duration_without_opening_the_item() {
+    use ghtl::app::screens::stream::SnoozeDuration;
+
+    let mut harness = Harness::new_ui_state(
+        |ui, state: &mut ItemListHarness| {
+            components::item_list::show(
+                ui,
+                &state.items,
+                &mut state.avatar_cache,
+                &mut state.list_state,
+                &mut state.reset_scroll_to_top,
+                &mut state.event,
+            );
+        },
+        ItemListHarness::new(vec![sample_stream_item()]),
+    );
+
+    harness.get_by_label("Improve stream").hover();
+    harness.run_steps(10);
+    harness.get_by_label("Snooze").click();
+    harness.run_steps(10);
+    assert!(harness.state().event.is_none());
+    harness.get_by_label("1 hour").click();
+    harness.run_steps(10);
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::Snooze(
+            42,
+            SnoozeDuration::Hour
+        )))
+    ));
+}
+
+#[test]
 fn item_list_item_click_emits_open_event() {
     let mut harness = Harness::new_ui_state(
         |ui, state: &mut ItemListHarness| {
@@ -311,6 +345,13 @@ fn item_list_scroll_reset_returns_virtualized_list_to_first_item() {
             let mut item = sample_stream_item();
             item.id = index;
             item.title = format!("Item {index}");
+            item.author_avatar_url = None;
+            for person in item.assignees.iter_mut().chain(&mut item.review_requests) {
+                person.avatar_url = None;
+            }
+            for reviewer in &mut item.reviewers {
+                reviewer.avatar_url = None;
+            }
             item
         })
         .collect();

@@ -43,6 +43,19 @@ fn samples_use_memory_storage_and_have_no_remote_images() {
             )
             .unwrap(),
     );
+    let snoozed = runtime
+        .storage
+        .list_items_for_library(
+            runtime.host_id,
+            LibraryView::Snoozed,
+            None,
+            None,
+            runtime.config.ui.default_sort,
+        )
+        .unwrap();
+    assert_eq!(snoozed.len(), 1);
+    assert!(snoozed[0].snoozed_until.is_some());
+    items.extend(snoozed);
     assert_eq!(items.len(), 7);
     for item in items {
         assert!(item.author_avatar_url.is_none());

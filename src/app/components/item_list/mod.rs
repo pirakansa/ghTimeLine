@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use eframe::egui;
 
 use super::{author_avatar, status_icon};
-use crate::app::screens::stream::{ItemAction, StreamEvent};
+use crate::app::screens::stream::{ItemAction, SnoozeDuration, StreamEvent};
 use crate::models::{ItemType, StreamItem};
 
 mod action_icons;
@@ -158,19 +158,30 @@ fn show_row(
             .is_some_and(|pos| visible_rect.contains(pos))
     });
 
-    if is_hovered {
+    let popup_id = snooze_popup_id(item.id);
+    let snooze_menu_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let mut overlay_contains_pointer = false;
+    if is_hovered || snooze_menu_open {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        show_action_overlay(ui.ctx(), item, card_rect, event);
-    }
-
-    let is_clicked = ui.input(|input| {
-        input.pointer.primary_clicked()
-            && input
+        let overlay_rect = show_action_overlay(ui.ctx(), item, card_rect, event);
+        overlay_contains_pointer = ui.input(|input| {
+            input
                 .pointer
                 .interact_pos()
-                .is_some_and(|pos| visible_rect.contains(pos))
+                .is_some_and(|pos| overlay_rect.contains(pos))
+        });
+    }
+
+    let click_position = ui.input(|input| {
+        input
+            .pointer
+            .interact_pos()
+            .filter(|_| input.pointer.primary_clicked())
     });
-    if is_clicked && event.is_none() {
+    let row_layer_clicked = click_position.is_some_and(|pos| {
+        visible_rect.contains(pos) && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+    });
+    if row_layer_clicked && !overlay_contains_pointer && !snooze_menu_open && event.is_none() {
         open_item(item, event);
     }
 }
@@ -193,7 +204,7 @@ fn show_action_overlay(
     item: &StreamItem,
     card_rect: egui::Rect,
     event: &mut Option<StreamEvent>,
-) {
+) -> egui::Rect {
     let area_id = egui::Id::new("item_action_overlay").with(item.id);
     egui::Area::new(area_id)
         .order(egui::Order::Foreground)
@@ -211,9 +222,12 @@ fn show_action_overlay(
                         bookmark_button(ui, item, event);
                         archive_button(ui, item, event);
                         done_button(ui, item, event);
+                        snooze_button(ui, item, event);
                     });
                 });
-        });
+        })
+        .response
+        .rect
 }
 
 fn show_header_row(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<StreamEvent>) {
@@ -278,6 +292,15 @@ fn show_metadata_rows(
     event: &mut Option<StreamEvent>,
 ) {
     people::show_reviewer_row(ui, item, avatar_cache, avatar_size, event);
+    if let Some(until) = item
+        .snoozed_until
+        .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
+    {
+        ui.weak(format!(
+            "Snoozed until {}",
+            until.format("%Y-%m-%d %H:%M UTC")
+        ));
+    }
     if !item.labels.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for label in &item.labels {
@@ -341,6 +364,32 @@ fn done_button(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<StreamEv
             }
         };
         *event = Some(StreamEvent::ItemAction(action));
+    }
+}
+
+fn snooze_popup_id(item_id: i64) -> egui::Id {
+    egui::Id::new("item_snooze_popup").with(item_id)
+}
+
+fn snooze_button(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<StreamEvent>) {
+    if item.snoozed_until.is_some() {
+        if action_icon_button(ui, ActionIcon::Snooze, "Undo Snooze").clicked() {
+            *event = Some(StreamEvent::ItemAction(ItemAction::UndoSnooze(item.id)));
+        }
+    } else if !item.is_done && !item.is_archived {
+        let button = action_icon_button(ui, ActionIcon::Snooze, "Snooze");
+        egui::Popup::menu(&button)
+            .id(snooze_popup_id(item.id))
+            .show(|ui| {
+                for duration in SnoozeDuration::ALL {
+                    if ui.button(duration.label()).clicked() {
+                        *event = Some(StreamEvent::ItemAction(ItemAction::Snooze(
+                            item.id, duration,
+                        )));
+                        ui.close();
+                    }
+                }
+            });
     }
 }
 

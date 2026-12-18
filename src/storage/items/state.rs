@@ -44,6 +44,7 @@ impl Storage {
                    SELECT stream_item_id
                    FROM item_state
                    WHERE is_unread = 1 AND is_archived = 0 AND done_at_remote_update IS NULL
+                     AND snoozed_until IS NULL
                )",
         )?;
         let rows = statement.query_map([saved_query_id], |row| row.get::<_, i64>(0))?;
@@ -108,6 +109,7 @@ impl Storage {
              WHERE is_unread = 1
                AND is_archived = 0
                AND done_at_remote_update IS NULL
+               AND snoozed_until IS NULL
                AND stream_item_id IN (
                    SELECT stream_item_id
                    FROM saved_query_matches
@@ -200,11 +202,50 @@ impl Storage {
     fn set_done_baseline(&self, stream_item_id: i64, baseline: Option<&str>) -> Result<()> {
         self.connection().execute(
             "UPDATE item_state
-             SET done_at_remote_update = ?1, updated_at = ?2
+             SET done_at_remote_update = ?1, updated_at = ?2,
+                 snoozed_until = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE snoozed_until END
              WHERE stream_item_id = ?3",
             params![baseline, now_rfc3339(), stream_item_id],
         )?;
         Ok(())
+    }
+
+    pub fn snooze_item(&self, stream_item_id: i64, until: i64) -> Result<()> {
+        let count = self.connection().execute(
+            "UPDATE item_state SET snoozed_until = ?1, updated_at = ?2
+             WHERE stream_item_id = ?3 AND done_at_remote_update IS NULL AND is_archived = 0",
+            params![until, now_rfc3339(), stream_item_id],
+        )?;
+        if count == 0 {
+            return Err(StorageError::ItemCannotBeSnoozed);
+        }
+        Ok(())
+    }
+
+    pub fn undo_snooze(&self, stream_item_id: i64) -> Result<()> {
+        self.connection().execute(
+            "UPDATE item_state SET snoozed_until = NULL, updated_at = ?1 WHERE stream_item_id = ?2",
+            params![now_rfc3339(), stream_item_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn next_snooze_deadline(&self) -> Result<Option<i64>> {
+        Ok(self.connection().query_row(
+            "SELECT MIN(snoozed_until) FROM item_state WHERE snoozed_until IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn expire_snoozes(&self, now: i64) -> Result<Vec<i64>> {
+        let mut statement = self.connection().prepare(
+            "UPDATE item_state SET snoozed_until = NULL, updated_at = ?1
+             WHERE snoozed_until <= ?2 RETURNING stream_item_id",
+        )?;
+        let ids = statement.query_map(params![now_rfc3339(), now], |row| row.get(0))?;
+        ids.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     pub fn set_archived(&self, stream_item_id: i64, archived: bool) -> Result<()> {
@@ -222,9 +263,12 @@ impl Storage {
 
 fn library_state_clause(library: LibraryView) -> &'static str {
     match library {
-        LibraryView::Inbox => "is_archived = 0 AND done_at_remote_update IS NULL",
+        LibraryView::Inbox => {
+            "is_archived = 0 AND done_at_remote_update IS NULL AND snoozed_until IS NULL"
+        }
         LibraryView::Bookmark => "is_bookmarked = 1 AND is_archived = 0",
         LibraryView::Archived => "is_archived = 1",
         LibraryView::Done => "done_at_remote_update IS NOT NULL",
+        LibraryView::Snoozed => "snoozed_until IS NOT NULL",
     }
 }

@@ -56,7 +56,9 @@ impl GhStreamApp {
                 | stream::ItemAction::Bookmark(id, _)
                 | stream::ItemAction::Archive(id, _)
                 | stream::ItemAction::MarkDone { id, .. }
-                | stream::ItemAction::UndoDone(id) => id,
+                | stream::ItemAction::UndoDone(id)
+                | stream::ItemAction::Snooze(id, _)
+                | stream::ItemAction::UndoSnooze(id) => id,
                 stream::ItemAction::Open { .. } => unreachable!(),
             };
             let result = match action {
@@ -70,6 +72,10 @@ impl GhStreamApp {
                     updated_at_github,
                 } => runtime.storage.mark_done(id, &updated_at_github),
                 stream::ItemAction::UndoDone(id) => runtime.storage.undo_done(id),
+                stream::ItemAction::Snooze(id, duration) => runtime
+                    .storage
+                    .snooze_item(id, chrono::Utc::now().timestamp() + duration.seconds()),
+                stream::ItemAction::UndoSnooze(id) => runtime.storage.undo_snooze(id),
                 stream::ItemAction::Archive(id, archived) => {
                     runtime.storage.set_archived(id, archived)
                 }

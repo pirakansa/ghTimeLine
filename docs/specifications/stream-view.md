@@ -13,13 +13,14 @@ The primary UI is a two-pane layout:
 
 Library entries:
 
-- Inbox: distinct items that are neither archived nor Done across enabled saved queries
+- Inbox: distinct items that are neither archived, Done, nor snoozed across enabled saved queries
 - Bookmark: distinct bookmarked, non-archived items across enabled saved queries
 - Archived: distinct archived items across enabled saved queries
 - Done: distinct completed items across enabled saved queries
+- Snoozed: distinct snoozed items across enabled saved queries
 
 Saved-query views, filter streams, their unread counts, and their bulk read
-actions exclude archived and Done items.
+actions exclude archived, Done, and snoozed items.
 
 Filter stream views are local child views under a saved query. They reuse the
 parent saved query's cached matches and apply an additional SQLite-backed local
@@ -128,8 +129,8 @@ library view. Archived unread items are excluded from saved query unread badges.
 Library entries and saved queries with unread items provide **Mark all as read**
 from their context menus. For Library entries, the action marks unread items
 across enabled saved queries within the selected library scope. **Inbox** and
-**Bookmark** exclude archived items. **Inbox** also excludes Done items.
-**Archived** and **Done** affect the items shown in their respective views.
+**Bookmark** exclude archived items. **Inbox** also excludes Done and snoozed items.
+**Archived**, **Done**, and **Snoozed** affect the items shown in their respective views.
 
 Filter streams also provide **Mark all as read** for unread items
 visible within that filter stream.
@@ -151,6 +152,26 @@ remains outside Inbox after Done is cleared.
 
 Done is persisted in SQLite across restarts and is lost if the database is
 deleted. Saved-query export and import do not transfer Done state.
+
+### Snooze
+
+A user can snooze an active item for one hour, 24 hours, or one week. The
+application stores the deadline as a UTC Unix timestamp in SQLite. Inbox,
+saved queries, and filter streams hide the item until the deadline.
+The Snoozed library shows the item and its deadline in UTC. Bookmark and
+Archived follow their existing rules.
+
+**Undo Snooze** clears the deadline immediately. At or after the deadline,
+the application clears snooze on startup or while open, without waiting for
+remote sync. If the current list is holding an earlier snapshot for
+**Show updates**, a returning item joins that pending update. Snoozing,
+undoing, and expiring preserve read, bookmark, and archive state. Remote
+updates can mark the snoozed item unread and leave its deadline in place.
+
+Marking an item Done clears its snooze. An archived or Done item cannot
+start a snooze. Archiving an already snoozed item preserves its deadline,
+and the item remains archived after expiry. Saved-query export and import
+do not transfer snooze state.
 
 ## Preferences And Status
 
