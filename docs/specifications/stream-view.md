@@ -173,6 +173,21 @@ start a snooze. Archiving an already snoozed item preserves its deadline,
 and the item remains archived after expiry. Saved-query export and import
 do not transfer snooze state.
 
+## Keyboard Navigation
+
+The main stream handles unmodified **J** and **K** for row navigation.
+Selection uses item identity across refreshes and sorting. Changing streams or
+removing the selected item outside a keyboard action clears the highlight.
+When a keyboard action removes the current row, the next row at its old
+position becomes selected. At the end of the list, the preceding row becomes
+selected.
+
+**O**, **M**, **D**, and **S** use the existing item actions on a visible
+highlighted row. **S** uses the one-hour snooze duration or undoes an existing
+snooze. Held action keys do not repeat. Shortcuts are inactive while a widget
+has keyboard focus, a popup or modal is open, or another app screen is active.
+The Help menu lists the keys.
+
 ## Preferences And Status
 
 The **Preferences** menu provides:

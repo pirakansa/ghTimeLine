@@ -94,7 +94,7 @@ fn preferences_menu_emits_open_setup_event() {
 }
 
 #[test]
-fn help_menu_shows_app_version() {
+fn help_menu_shows_app_version_and_item_shortcuts() {
     let mut harness = Harness::new_ui_state(
         |ctx, state: &mut ToolbarHarness| {
             components::menu_bar::show(ctx, &mut state.stream, &state.config, &mut state.event);
@@ -107,5 +107,7 @@ fn help_menu_shows_app_version() {
 
     let expected_version_label = format!("Version {}", env!("CARGO_PKG_VERSION"));
     harness.get_by_label(&expected_version_label);
+    harness.get_by_label("J · Next item");
+    harness.get_by_label("S · Snooze for 1 hour or undo");
     assert!(harness.state().event.is_none());
 }
