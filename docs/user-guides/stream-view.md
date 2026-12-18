@@ -137,6 +137,23 @@ Snoozing keeps the current read and bookmark state. Marking the item Done
 cancels snooze. If you archive it while it is snoozed, it stays archived
 after the deadline. Snooze state is local to the database.
 
+## Keyboard Shortcuts
+
+Open **Help** to see the item shortcuts. Press **J** or **K** to highlight the
+next or previous item. The list scrolls to the highlighted item. With no
+highlight, **J** starts at the first item and **K** starts at the last item.
+
+| Key | Action on the highlighted item |
+| --- | --- |
+| **O** | Open in the browser |
+| **M** | Toggle read or unread |
+| **D** | Mark Done or undo Done |
+| **S** | Snooze for one hour or undo Snooze |
+
+Press **Esc** to leave a focused input or dismiss an open menu before using
+these shortcuts. If a shortcut removes an item from the current list, the
+highlight moves to the next item, or the previous item at the end of the list.
+
 ## Status Messages
 
 The bottom status bar shows the latest lightweight status message for setup,

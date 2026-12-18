@@ -339,7 +339,7 @@ fn item_list_places_following_item_below_a_measured_tall_item() {
 }
 
 #[test]
-fn item_list_scroll_reset_returns_virtualized_list_to_first_item() {
+fn item_list_scroll_reset_waits_for_a_populated_list() {
     let items = (0..20)
         .map(|index| {
             let mut item = sample_stream_item();
@@ -375,9 +375,14 @@ fn item_list_scroll_reset_returns_virtualized_list_to_first_item() {
     harness.run();
     assert!(harness.query_by_label("Item 0").is_none());
 
+    let items = std::mem::take(&mut harness.state_mut().items);
     harness.state_mut().reset_scroll_to_top = true;
     harness.run();
+    harness.get_by_label("0 items");
+    assert!(harness.state().reset_scroll_to_top);
 
+    harness.state_mut().items = items;
+    harness.run();
     harness.get_by_label("Item 0");
     assert!(!harness.state().reset_scroll_to_top);
 }
@@ -396,4 +401,135 @@ fn item_list_harness(item: ghtl::models::StreamItem) -> Harness<'static, ItemLis
         },
         ItemListHarness::new(vec![item]),
     )
+}
+
+#[test]
+fn keyboard_scrolls_to_an_unrendered_row_and_applies_actions_to_it() {
+    let items = (0..35)
+        .map(|index| keyboard_item(index, format!("Keyboard item {index}")))
+        .collect();
+    let mut harness = Harness::new_ui_state(show_keyboard_list, ItemListHarness::new(items));
+    assert!(harness.query_by_label("Keyboard item 34").is_none());
+
+    harness.key_press(eframe::egui::Key::K);
+    harness.run_steps(10);
+    harness.get_by_label("Keyboard item 34");
+    harness.key_press(eframe::egui::Key::O);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::Open { id: 34, .. }))
+    ));
+
+    harness.state_mut().event = None;
+    harness.key_press(eframe::egui::Key::M);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::MarkRead(34)))
+    ));
+}
+
+#[test]
+fn keyboard_keeps_triage_position_when_an_action_removes_its_item() {
+    use eframe::egui::Key;
+    use ghtl::app::screens::stream::SnoozeDuration;
+
+    let items = vec![
+        keyboard_item(41, "First keyboard row"),
+        keyboard_item(42, "Second keyboard row"),
+    ];
+    let mut harness = Harness::new_ui_state(
+        |ui, state: &mut ItemListHarness| {
+            let previous_event = state.event.take();
+            show_keyboard_list(ui, state);
+            if let Some(StreamEvent::ItemAction(ItemAction::MarkDone { id, .. })) = &state.event {
+                state.items.retain(|item| item.id != *id);
+            }
+            if state.event.is_none() {
+                state.event = previous_event;
+            }
+        },
+        ItemListHarness::new(items),
+    );
+    harness.key_press(Key::J);
+    harness.run();
+    harness.key_press(Key::D);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::MarkDone { id: 41, .. }))
+    ));
+
+    harness.state_mut().event = None;
+    harness.run();
+    harness.key_press(Key::S);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::Snooze(
+            42,
+            SnoozeDuration::Hour
+        )))
+    ));
+}
+
+#[test]
+fn keyboard_has_no_effect_during_text_entry_or_with_modifiers() {
+    use eframe::egui::{Key, Modifiers, TextEdit};
+    let mut text = String::new();
+    let focus_filter = std::cell::Cell::new(false);
+    let mut harness = Harness::new_ui_state(
+        |ui, state: &mut ItemListHarness| {
+            let filter = ui.add(TextEdit::singleline(&mut text));
+            if focus_filter.replace(false) {
+                filter.request_focus();
+            }
+            show_keyboard_list(ui, state);
+        },
+        ItemListHarness::new(vec![keyboard_item(42, "Keyboard row")]),
+    );
+    harness.key_press(Key::J);
+    harness.run();
+    focus_filter.set(true);
+    harness.run();
+    harness.key_press(Key::D);
+    harness.run();
+    assert!(harness.state().event.is_none());
+
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::CTRL, Key::D);
+    harness.run();
+    assert!(harness.state().event.is_none());
+
+    harness.key_press(Key::D);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::MarkDone { id: 42, .. }))
+    ));
+}
+
+fn show_keyboard_list(ui: &mut eframe::egui::Ui, state: &mut ItemListHarness) {
+    components::item_list::show(
+        ui,
+        &state.items,
+        &mut state.avatar_cache,
+        &mut state.list_state,
+        &mut state.reset_scroll_to_top,
+        &mut state.event,
+    );
+}
+
+fn keyboard_item(id: i64, title: impl Into<String>) -> ghtl::models::StreamItem {
+    ghtl::models::StreamItem {
+        id,
+        title: title.into(),
+        author_avatar_url: None,
+        assignees: Vec::new(),
+        review_requests: Vec::new(),
+        reviewers: Vec::new(),
+        ..sample_stream_item()
+    }
 }

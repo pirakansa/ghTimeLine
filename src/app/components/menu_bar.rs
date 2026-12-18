@@ -20,6 +20,7 @@ pub fn show(
 fn version_menu(ui: &mut egui::Ui) {
     ui.menu_button("Help", |ui| {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        super::item_list::keyboard::show_shortcut_help(ui);
     });
 }
 

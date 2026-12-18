@@ -8,6 +8,7 @@ use crate::models::{ItemType, StreamItem};
 
 mod action_icons;
 mod badges;
+pub(super) mod keyboard;
 mod people;
 mod styles;
 
@@ -20,6 +21,9 @@ pub struct ItemListState {
     measured_heights: HashMap<i64, f32>,
     measurement_width: Option<f32>,
     estimated_height: Option<f32>,
+    selected_id: Option<i64>,
+    row_if_removed: Option<usize>,
+    reveal_selection: bool,
 }
 
 fn estimated_row_height(ui: &egui::Ui) -> f32 {
@@ -35,19 +39,34 @@ pub fn show(
     event: &mut Option<StreamEvent>,
 ) {
     if items.is_empty() {
+        state.clear_selection();
         ui.centered_and_justified(|ui| {
             ui.label("0 items");
         });
         return;
     }
 
-    let estimate = estimated_row_height(ui);
-
     let mut scroll_area = egui::ScrollArea::vertical();
     if std::mem::take(reset_scroll_to_top) {
+        state.clear_selection();
         scroll_area = scroll_area.vertical_scroll_offset(0.0);
     }
 
+    let (mut selected, selection_replaced) = state.reconcile_selection(items);
+    let command = if event.is_none() {
+        keyboard::command(ui)
+    } else {
+        None
+    };
+    if let Some(index) =
+        command.and_then(|command| command.navigation_target(selected, items.len()))
+    {
+        selected = Some(index);
+        state.select(&items[index]);
+    }
+
+    let estimate = estimated_row_height(ui);
+    let mut selected_is_visible = false;
     scroll_area.show_viewport(ui, |ui, viewport| {
         state.prepare(items, ui.available_width(), estimate);
         let mut positions = state.positions(items, estimate);
@@ -68,8 +87,11 @@ pub fn show(
                     .id_salt(("item", item.id))
                     .max_rect(egui::Rect::from_min_size(top_left, egui::vec2(width, 0.0)))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
-                |ui| show_row(ui, item, avatar_cache, event),
+                |ui| show_row(ui, item, selected == Some(row), avatar_cache, event),
             );
+            if selected == Some(row) {
+                selected_is_visible = inner.response.rect.intersects(ui.clip_rect());
+            }
             let measured_height = inner.response.rect.height();
             let height_delta = measured_height - position.height;
             state.measured_heights.insert(item.id, measured_height);
@@ -84,7 +106,33 @@ pub fn show(
                 }
             }
         }
+
+        if let Some(index) = selected.filter(|_| state.reveal_selection) {
+            let position = positions[index];
+            let needs_scroll =
+                position.top < viewport.top() || position.bottom() > viewport.bottom();
+            if needs_scroll {
+                let top = ui.max_rect().top() + position.top;
+                let left = ui.max_rect().left();
+                let height = position.height.min(viewport.height());
+                let target =
+                    egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(1.0, height));
+                ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::none());
+            }
+            state.reveal_selection = !selected_is_visible;
+        }
     });
+
+    let target = selected
+        .filter(|_| selected_is_visible && !selection_replaced && event.is_none())
+        .zip(command);
+    if let Some((index, command)) = target {
+        let Some(action) = command.item_action(&items[index]) else {
+            return;
+        };
+        state.row_if_removed = Some(index);
+        *event = Some(StreamEvent::ItemAction(action));
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +148,34 @@ impl RowPosition {
 }
 
 impl ItemListState {
+    fn clear_selection(&mut self) {
+        self.selected_id = None;
+        self.row_if_removed = None;
+        self.reveal_selection = false;
+    }
+
+    fn select(&mut self, item: &StreamItem) {
+        self.selected_id = Some(item.id);
+        self.reveal_selection = true;
+    }
+
+    fn reconcile_selection(&mut self, items: &[StreamItem]) -> (Option<usize>, bool) {
+        let replacement = self.row_if_removed.take();
+        let selected = self
+            .selected_id
+            .and_then(|id| items.iter().position(|item| item.id == id));
+        if selected.is_some() {
+            return (selected, false);
+        }
+        if let Some(index) = replacement {
+            let index = index.min(items.len() - 1);
+            self.select(&items[index]);
+            return (Some(index), true);
+        }
+        self.clear_selection();
+        (None, false)
+    }
+
     fn prepare(&mut self, items: &[StreamItem], width: f32, estimate: f32) {
         let dimensions_changed = self
             .measurement_width
@@ -138,12 +214,18 @@ impl ItemListState {
 fn show_row(
     ui: &mut egui::Ui,
     item: &StreamItem,
+    selected: bool,
     avatar_cache: &mut author_avatar::AvatarCache,
     event: &mut Option<StreamEvent>,
 ) {
+    let stroke = if selected {
+        egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
+    } else {
+        styles::item_background_stroke(ui.visuals(), item.is_unread)
+    };
     let frame = egui::Frame::group(ui.style())
         .fill(styles::item_background_fill(ui.visuals(), item.is_unread))
-        .stroke(styles::item_background_stroke(ui.visuals(), item.is_unread));
+        .stroke(stroke);
     let response = frame.show(ui, |ui| {
         let available_width = ui.available_width();
         ui.set_width(available_width);
@@ -355,15 +437,18 @@ fn done_button(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<StreamEv
         "Mark Done"
     };
     if action_icon_button(ui, ActionIcon::Done(item.is_done), label).clicked() {
-        let action = if item.is_done {
-            ItemAction::UndoDone(item.id)
-        } else {
-            ItemAction::MarkDone {
-                id: item.id,
-                updated_at_github: item.updated_at_github.clone(),
-            }
-        };
-        *event = Some(StreamEvent::ItemAction(action));
+        *event = Some(StreamEvent::ItemAction(done_action(item)));
+    }
+}
+
+fn done_action(item: &StreamItem) -> ItemAction {
+    if item.is_done {
+        ItemAction::UndoDone(item.id)
+    } else {
+        ItemAction::MarkDone {
+            id: item.id,
+            updated_at_github: item.updated_at_github.clone(),
+        }
     }
 }
 
@@ -394,10 +479,14 @@ fn snooze_button(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<Stream
 }
 
 fn open_item(item: &StreamItem, event: &mut Option<StreamEvent>) {
-    *event = Some(StreamEvent::ItemAction(ItemAction::Open {
+    *event = Some(StreamEvent::ItemAction(open_action(item)));
+}
+
+fn open_action(item: &StreamItem) -> ItemAction {
+    ItemAction::Open {
         id: item.id,
         url: item.html_url.clone(),
-    }));
+    }
 }
 
 #[cfg(test)]
