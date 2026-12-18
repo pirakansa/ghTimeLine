@@ -320,6 +320,7 @@ fn patch_local_item_state(
         item.is_unread = changed.is_unread;
         item.is_bookmarked = changed.is_bookmarked;
         item.is_archived = changed.is_archived;
+        item.is_done = changed.is_done;
         true
     });
 }

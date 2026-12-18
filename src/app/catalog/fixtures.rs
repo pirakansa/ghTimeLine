@@ -69,6 +69,7 @@ fn sample_item(id: i64) -> StreamItem {
         is_unread: variant % 2 == 0,
         is_bookmarked: variant == 2,
         is_archived: variant == 4,
+        is_done: false,
     }
 }
 

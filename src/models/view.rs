@@ -22,16 +22,18 @@ pub enum LibraryView {
     Inbox,
     Bookmark,
     Archived,
+    Done,
 }
 
 impl LibraryView {
-    pub const ALL: [Self; 3] = [Self::Inbox, Self::Bookmark, Self::Archived];
+    pub const ALL: [Self; 4] = [Self::Inbox, Self::Bookmark, Self::Archived, Self::Done];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Inbox => "Inbox",
             Self::Bookmark => "Bookmark",
             Self::Archived => "Archived",
+            Self::Done => "Done",
         }
     }
 }
@@ -48,6 +50,7 @@ pub struct LibraryCounts {
     pub inbox_unread_count: i64,
     pub bookmark_unread_count: i64,
     pub archived_unread_count: i64,
+    pub done_unread_count: i64,
 }
 
 impl LibraryCounts {
@@ -56,6 +59,7 @@ impl LibraryCounts {
             LibraryView::Inbox => self.inbox_unread_count,
             LibraryView::Bookmark => self.bookmark_unread_count,
             LibraryView::Archived => self.archived_unread_count,
+            LibraryView::Done => self.done_unread_count,
         }
     }
 }

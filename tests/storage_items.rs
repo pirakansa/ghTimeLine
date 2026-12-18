@@ -1332,3 +1332,104 @@ fn only_successful_enrichment_can_clear_relations_at_the_same_timestamp() {
             .changed
     );
 }
+
+#[test]
+fn done_items_follow_remote_updates_without_losing_archive_or_bookmark_state() {
+    let storage = Storage::in_memory().expect("storage");
+    let config = AppConfig::default_with_pat("token".to_owned());
+    let host_id = storage.ensure_host(&config.host).expect("host");
+    let query_id = storage
+        .add_saved_query(host_id, "Mine", "assignee:@me")
+        .expect("query");
+    let mut item = sample_item(host_id);
+    let initial_timestamp = item.updated_at_github.clone();
+    let item_id = storage.upsert_stream_item(&item).expect("item").id;
+    storage
+        .record_saved_query_match(query_id, item_id, Some(0))
+        .expect("match");
+    storage.set_bookmarked(item_id, true).expect("bookmark");
+    storage
+        .mark_done(item_id, &initial_timestamp)
+        .expect("done");
+
+    let library = |view| {
+        storage
+            .list_items_for_library(host_id, view, None, None, SortOrder::UpdatedDesc)
+            .expect("library")
+    };
+    assert!(library(LibraryView::Inbox).is_empty());
+    assert!(library(LibraryView::Done)[0].is_done);
+    assert!(library(LibraryView::Bookmark)[0].is_done);
+    assert!(storage
+        .list_items_for_saved_query(query_id, None, None, SortOrder::UpdatedDesc)
+        .expect("query items")
+        .is_empty());
+    assert_eq!(
+        storage.list_saved_queries(host_id).unwrap()[0].unread_count,
+        0
+    );
+    assert_eq!(storage.mark_saved_query_read(query_id).unwrap(), 0);
+    assert_eq!(
+        storage
+            .mark_library_read(host_id, LibraryView::Done)
+            .unwrap(),
+        1
+    );
+
+    item.updated_at_github = "2020-01-01T00:00:00Z".to_owned();
+    storage.upsert_stream_item(&item).expect("stale item");
+    item.updated_at_github = initial_timestamp;
+    storage.upsert_stream_item(&item).expect("replayed item");
+    assert!(library(LibraryView::Done)[0].is_done);
+    assert!(!library(LibraryView::Done)[0].is_unread);
+
+    storage.set_archived(item_id, true).expect("archive");
+    item.updated_at_github = "2030-01-01T00:00:00Z".to_owned();
+    assert!(
+        storage
+            .upsert_stream_item(&item)
+            .expect("new update")
+            .changed
+    );
+    assert!(library(LibraryView::Done).is_empty());
+    assert!(library(LibraryView::Inbox).is_empty());
+    let archived = library(LibraryView::Archived);
+    assert!(archived[0].is_unread);
+    assert!(archived[0].is_bookmarked);
+    assert!(!archived[0].is_done);
+}
+
+#[test]
+fn marking_an_item_done_does_not_hide_an_unseen_update() {
+    let storage = Storage::in_memory().expect("storage");
+    let config = AppConfig::default_with_pat("token".to_owned());
+    let host_id = storage.ensure_host(&config.host).expect("host");
+    let query_id = storage
+        .add_saved_query(host_id, "Mine", "assignee:@me")
+        .expect("query");
+    let mut item = sample_item(host_id);
+    let displayed_timestamp = item.updated_at_github.clone();
+    let item_id = storage.upsert_stream_item(&item).expect("item").id;
+    storage
+        .record_saved_query_match(query_id, item_id, None)
+        .expect("match");
+
+    item.updated_at_github = "2030-01-01T00:00:00Z".to_owned();
+    storage.upsert_stream_item(&item).expect("unseen update");
+
+    assert!(matches!(
+        storage.mark_done(item_id, &displayed_timestamp),
+        Err(ghtl::storage::StorageError::ItemUpdatedBeforeDone)
+    ));
+    let inbox = storage
+        .list_items_for_library(
+            host_id,
+            LibraryView::Inbox,
+            None,
+            None,
+            SortOrder::UpdatedDesc,
+        )
+        .expect("inbox");
+    assert_eq!(inbox.len(), 1);
+    assert!(inbox[0].is_unread);
+}

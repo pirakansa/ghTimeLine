@@ -11,6 +11,7 @@ use crate::storage::{Result, Storage};
 struct ExistingStreamItem {
     id: i64,
     updated_at_github: String,
+    done_at_remote_update: Option<String>,
     is_merged: Option<bool>,
     review_status: Option<String>,
     merged_at_github: Option<String>,
@@ -26,6 +27,12 @@ impl Storage {
                 github_updated_at_advanced(&existing.updated_at_github, &item.updated_at_github)
             })
             .unwrap_or(true);
+
+        let done_baseline = existing_item
+            .as_ref()
+            .and_then(|existing| existing.done_at_remote_update.as_deref());
+        let returns_from_done = done_baseline
+            .is_some_and(|baseline| github_updated_at_advanced(baseline, &item.updated_at_github));
 
         let enrichment_changed = if item.graphql_enriched {
             match &existing_item {
@@ -107,7 +114,10 @@ impl Storage {
             params![id, now],
         )?;
 
-        if existing_item.is_some() && changed {
+        if returns_from_done {
+            self.undo_done(id)?;
+        }
+        if returns_from_done || (existing_item.is_some() && done_baseline.is_none() && changed) {
             self.set_read_state(id, true)?;
         }
 
@@ -124,7 +134,7 @@ impl Storage {
 
         Ok(StreamItemSave {
             id,
-            changed: changed || enrichment_changed,
+            changed: changed || enrichment_changed || returns_from_done,
         })
     }
 
@@ -185,7 +195,10 @@ impl Storage {
         item: &StreamItemUpsert,
     ) -> Result<Option<ExistingStreamItem>> {
         let result = self.connection().query_row(
-            "SELECT id, updated_at_github, is_merged, review_status, merged_at_github FROM stream_items
+            "SELECT i.id, i.updated_at_github, i.is_merged, i.review_status, i.merged_at_github,
+                    s.done_at_remote_update
+             FROM stream_items i
+             LEFT JOIN item_state s ON s.stream_item_id = i.id
              WHERE host_id = ?1
                AND repository_owner = ?2
                AND repository_name = ?3
@@ -205,6 +218,7 @@ impl Storage {
                     is_merged: row.get(2)?,
                     review_status: row.get(3)?,
                     merged_at_github: row.get(4)?,
+                    done_at_remote_update: row.get(5)?,
                 })
             },
         );

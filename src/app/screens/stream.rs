@@ -103,6 +103,8 @@ pub enum ItemAction {
     MarkUnread(i64),
     Bookmark(i64, bool),
     Archive(i64, bool),
+    MarkDone { id: i64, updated_at_github: String },
+    UndoDone(i64),
     Open { id: i64, url: String },
 }
 

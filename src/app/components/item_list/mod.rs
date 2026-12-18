@@ -210,6 +210,7 @@ fn show_action_overlay(
                         read_state_button(ui, item, event);
                         bookmark_button(ui, item, event);
                         archive_button(ui, item, event);
+                        done_button(ui, item, event);
                     });
                 });
         });
@@ -321,6 +322,25 @@ fn archive_button(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<Strea
             item.id,
             !item.is_archived,
         )));
+    }
+}
+
+fn done_button(ui: &mut egui::Ui, item: &StreamItem, event: &mut Option<StreamEvent>) {
+    let label = if item.is_done {
+        "Undo Done"
+    } else {
+        "Mark Done"
+    };
+    if action_icon_button(ui, ActionIcon::Done(item.is_done), label).clicked() {
+        let action = if item.is_done {
+            ItemAction::UndoDone(item.id)
+        } else {
+            ItemAction::MarkDone {
+                id: item.id,
+                updated_at_github: item.updated_at_github.clone(),
+            }
+        };
+        *event = Some(StreamEvent::ItemAction(action));
     }
 }
 

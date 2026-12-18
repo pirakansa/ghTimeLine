@@ -59,6 +59,7 @@ pub fn sample_stream_item() -> StreamItem {
         is_unread: true,
         is_bookmarked: false,
         is_archived: false,
+        is_done: false,
     }
 }
 

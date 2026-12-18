@@ -54,6 +54,29 @@ fn item_action_updates_storage_and_reloads_current_view() {
 }
 
 #[test]
+fn done_action_moves_item_out_of_inbox_and_can_be_undone() {
+    let (mut app, item_id) = app_with_one_item();
+    app.select(Selection::Library(LibraryView::Inbox));
+    let AppMode::Main(runtime) = &app.mode else {
+        panic!("app should be in main mode");
+    };
+    let updated_at_github = runtime.items[0].updated_at_github.clone();
+    app.item_action(screens::stream::ItemAction::MarkDone {
+        id: item_id,
+        updated_at_github,
+    });
+    assert_items_len(&app, 0);
+
+    app.select(Selection::Library(LibraryView::Done));
+    assert_items_len(&app, 1);
+    app.item_action(screens::stream::ItemAction::UndoDone(item_id));
+    assert_items_len(&app, 0);
+
+    app.select(Selection::Library(LibraryView::Inbox));
+    assert_items_len(&app, 1);
+}
+
+#[test]
 fn filter_state_drives_db_backed_item_reload() {
     let (mut app, item_id) = app_with_one_item();
 

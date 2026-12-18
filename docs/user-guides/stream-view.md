@@ -13,21 +13,21 @@ The main window uses two panes:
 
 The library section contains:
 
-- **Inbox**: non-archived items across enabled saved queries
+- **Inbox**: items that are neither archived nor Done across enabled saved queries
 - **Bookmark**: bookmarked, non-archived items across enabled saved queries
 - **Archived**: archived items across enabled saved queries
+- **Done**: items marked Done across enabled saved queries
 
 Saved queries can also contain **filter streams**. A filter stream reuses the
 parent saved query's locally cached items and adds another local filter layer,
 so opening it does not create extra GitHub traffic by itself.
 
-Each saved query entry shows its unread count. Archived unread items are not
-included in saved query unread counts.
+Each saved query entry shows its unread count. Archived and Done items are
+excluded.
 
 Right-click a Library entry or saved query with unread items and select
 **Mark all as read** to clear its unread count. For Library entries, this
-applies across enabled saved queries: **Inbox** and **Bookmark** affect
-non-archived items, while **Archived** affects archived items.
+affects unread items in the selected library scope across enabled saved queries.
 
 ## Filtering And Sorting
 
@@ -110,13 +110,20 @@ The list supports direct actions:
 - **Bookmark**
 - **Remove bookmark**
 - **Archive**
+- **Mark Done** or **Undo Done**
 - **Open**
 
 **Open** launches the item URL in the system default web browser. The app does
 not include an embedded detail browser in v1.
 
-Unread, bookmark, and archive state are local to this app and are not synced
-back to GitHub.
+Use **Mark Done** to remove an item from Inbox and your query streams. Find it
+in **Done**, where **Undo Done** restores its usual visibility. Done preserves
+the existing read, bookmark, and archive state. If a newer update is waiting,
+select **Show updates** before marking the item Done.
+
+When a later sync finds a newer update, the item leaves Done and becomes unread.
+Archived items stay archived, and bookmarked items remain bookmarked. Done state
+is local to this database and is lost if the database is deleted.
 
 ## Status Messages
 
