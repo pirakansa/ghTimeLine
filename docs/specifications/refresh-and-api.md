@@ -27,23 +27,22 @@ flow.
   first (`sort=updated&order=desc`) so display preferences do not displace
   newly updated items from the fetched page.
 - REST Search discovery requests consecutive pages of up to 100 results. It
-  rejects results when GitHub reports an incomplete search, the count exceeds
-  1,000, or pagination returns inconsistent counts or duplicate items.
+  rejects results when GitHub reports an incomplete search or pagination
+  returns inconsistent counts or duplicate items.
+- Each refresh fetches up to the 1,000 most recently updated matches per
+  saved query. If more items match, the refresh succeeds after saving the
+  newest 1,000 and reports the limit in the status message.
+- Refresh appends an `updated:>=TIMESTAMP` qualifier. The lower bound is the
+  later of 90 days before the current discovery start and 60 seconds before
+  the last successful discovery start. If there is no valid previous
+  timestamp, refresh uses the 90-day bound. The timestamp uses UTC seconds.
 - A failed page fails discovery for the entire saved query. No items from that
   attempt are saved and its previous sync timestamp remains in effect.
+  After a successful save, the checkpoint advances to the current discovery
+  start, including when the result limit excludes older matches.
 - GitHub does not provide a snapshot across search pages. The consistency
-  checks catch some changes during pagination, and the existing delta overlap
-  helps pick up updates that occur during a refresh.
-- After an issue and pull request saved query has a successful sync timestamp,
-  refresh appends an `updated:>=TIMESTAMP` qualifier to that saved query's base
-  GitHub Search query. The timestamp is the discovery start time of the last successfully persisted
-  refresh for that query minus a 60 second overlap window, formatted as UTC
-  seconds when the stored value is valid RFC 3339. Each query captures its own
-  start time before discovery, so time spent fetching other queries, enriching,
-  or saving does not create a gap in the next delta window. Failed saves do not
-  advance this timestamp.
-- If the stored successful sync timestamp cannot be parsed as RFC 3339, refresh
-  still appends `updated:>=` with the stored timestamp value.
+  checks catch some changes during pagination, and the delta overlap helps
+  pick up updates that occur during a refresh.
 - REST Search results are parsed into normalized stream item data.
 - Discussion saved queries use GraphQL `search(type: DISCUSSION)` discovery and
   are stored as discussion stream items.

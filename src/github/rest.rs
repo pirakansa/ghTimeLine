@@ -1,10 +1,12 @@
+use std::collections::HashSet;
+
 use crate::github::FetchedStreamItem;
 use crate::github::{client, GitHubError};
 use crate::models::{HostConfig, ItemPerson, ItemType};
 use crate::storage::items::StreamItemUpsert;
 
 pub const SEARCH_PER_PAGE: u16 = 100;
-const SEARCH_RESULT_LIMIT: i64 = 1_000;
+pub(crate) const SEARCH_RESULT_LIMIT: i64 = 1_000;
 const SEARCH_SORT: &str = "updated";
 const SEARCH_ORDER: &str = "desc";
 
@@ -59,17 +61,28 @@ pub(crate) fn fetch_issues_and_pull_requests(
     Ok(fetch_issues_and_pull_requests_page(host, pat, query, 1, SEARCH_PER_PAGE)?.items)
 }
 
+fn incomplete_search(host: &HostConfig, message: &str) -> GitHubError {
+    GitHubError::IncompleteSearch {
+        host: host.name.clone(),
+        message: message.to_owned(),
+    }
+}
+
+fn search_item_key(item: &FetchedStreamItem) -> (String, String, i64) {
+    (
+        item.repository_owner.to_ascii_lowercase(),
+        item.repository_name.to_ascii_lowercase(),
+        item.number,
+    )
+}
+
 pub(crate) fn fetch_issues_and_pull_requests_for_sync(
     host: &HostConfig,
     pat: &str,
     query: &str,
-) -> Result<Vec<FetchedStreamItem>, GitHubError> {
-    let incomplete_search = |message: &str| GitHubError::IncompleteSearch {
-        host: host.name.clone(),
-        message: message.to_owned(),
-    };
+) -> Result<(Vec<FetchedStreamItem>, bool), GitHubError> {
     let mut items = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut expected_total = None;
     let page_size = i64::from(SEARCH_PER_PAGE);
 
@@ -77,36 +90,35 @@ pub(crate) fn fetch_issues_and_pull_requests_for_sync(
         let result =
             fetch_issues_and_pull_requests_page(host, pat, query, page as u16, SEARCH_PER_PAGE)?;
         if result.incomplete_results {
-            return Err(incomplete_search("GitHub reported incomplete results"));
-        }
-        if result.total_count > SEARCH_RESULT_LIMIT {
             return Err(incomplete_search(
-                "more than 1,000 results match. Narrow the saved query to continue syncing",
+                host,
+                "GitHub reported incomplete results",
             ));
         }
         let total = *expected_total.get_or_insert(result.total_count);
-        let expected_page_size = (total - (page - 1) * page_size).min(page_size);
+        let available = total.min(SEARCH_RESULT_LIMIT);
+        let expected_page_size = (available - (page - 1) * page_size).min(page_size);
         if result.total_count != total || result.items.len() as i64 != expected_page_size {
-            return Err(incomplete_search("result count changed during pagination"));
+            return Err(incomplete_search(
+                host,
+                "result count changed during pagination",
+            ));
         }
         for item in result.items {
-            let key = (
-                item.repository_owner.to_ascii_lowercase(),
-                item.repository_name.to_ascii_lowercase(),
-                item.number,
-            );
-            if !seen.insert(key) {
+            if !seen.insert(search_item_key(&item)) {
                 return Err(incomplete_search(
+                    host,
                     "the same item appeared more than once during pagination",
                 ));
             }
             items.push(item);
         }
-        if items.len() as i64 == total {
-            return Ok(items);
+        if items.len() as i64 == available {
+            return Ok((items, total > SEARCH_RESULT_LIMIT));
         }
     }
     Err(incomplete_search(
+        host,
         "result count exceeded the supported page range",
     ))
 }

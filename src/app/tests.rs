@@ -359,6 +359,7 @@ fn remote_refresh_change_is_deferred_until_updates_are_shown() {
         processed_count: 1,
         changed_count: 1,
         failed_count: 0,
+        limited_query_count: 0,
         changed_item_ids: vec![inserted_item_id],
     })
     .expect("refresh result");

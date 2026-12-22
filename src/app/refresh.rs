@@ -12,6 +12,7 @@ pub(super) struct RefreshOutcome {
     pub processed_count: usize,
     pub changed_count: usize,
     pub failed_count: usize,
+    pub limited_query_count: usize,
     pub changed_item_ids: Vec<i64>,
 }
 
@@ -66,6 +67,7 @@ impl GhStreamApp {
                 outcome.processed_count,
                 outcome.changed_count,
                 outcome.failed_count,
+                outcome.limited_query_count,
             ),
         );
         if !outcome.changed_item_ids.is_empty() || outcome.failed_count > 0 {
@@ -146,6 +148,7 @@ impl GhStreamApp {
             let outcome = match crate::storage::Storage::open(&database_path) {
                 Err(_) => RefreshOutcome {
                     failed_count: queries.len(),
+                    limited_query_count: 0,
                     label,
                     processed_count: 0,
                     changed_count: 0,
@@ -172,6 +175,12 @@ impl GhStreamApp {
                             .map(|stats| stats.changed_count)
                             .sum(),
                         failed_count: results.iter().filter(|(_, r)| r.is_err()).count(),
+                        limited_query_count: results
+                            .iter()
+                            .filter(|(_, result)| {
+                                result.as_ref().is_ok_and(|stats| stats.search_limited)
+                            })
+                            .count(),
                         label,
                         changed_item_ids,
                     }
@@ -188,14 +197,20 @@ fn refresh_status(
     processed_count: usize,
     changed_count: usize,
     failed_count: usize,
+    limited_query_count: usize,
 ) -> String {
-    if failed_count == 0 {
-        format!("{label}: processed {processed_count} items; {changed_count} changed.")
-    } else {
-        format!(
-            "{label}: processed {processed_count} items; {changed_count} changed; {failed_count} query refreshes failed."
-        )
+    let mut status = format!("{label}: processed {processed_count} items; {changed_count} changed");
+    if failed_count > 0 {
+        status.push_str(&format!("; {failed_count} query refreshes failed"));
     }
+    status.push('.');
+    if limited_query_count > 0 {
+        let limit = crate::github::rest::SEARCH_RESULT_LIMIT;
+        status.push_str(&format!(
+            " Fetched only the latest {limit} items for {limited_query_count} saved queries."
+        ));
+    }
+    status
 }
 
 #[cfg(test)]
@@ -268,15 +283,23 @@ mod tests {
     #[test]
     fn refresh_status_reports_processed_and_changed_counts() {
         assert_eq!(
-            refresh_status("Polling refresh", 51, 1, 0),
+            refresh_status("Polling refresh", 51, 1, 0, 0),
             "Polling refresh: processed 51 items; 1 changed."
+        );
+    }
+
+    #[test]
+    fn refresh_status_reports_queries_limited_to_recent_matches() {
+        assert_eq!(
+            refresh_status("Polling refresh", 2000, 1, 0, 2),
+            "Polling refresh: processed 2000 items; 1 changed. Fetched only the latest 1000 items for 2 saved queries."
         );
     }
 
     #[test]
     fn refresh_status_reports_failures_with_processed_and_changed_counts() {
         assert_eq!(
-            refresh_status("Polling refresh", 51, 1, 2),
+            refresh_status("Polling refresh", 51, 1, 2, 0),
             "Polling refresh: processed 51 items; 1 changed; 2 query refreshes failed."
         );
     }

@@ -12,7 +12,7 @@ fn refresh_writes_rest_results_and_graphql_enrichment_to_storage() {
     server.expect(
         Expectation::matching(all_of![
             request::method_path("GET", "/search/issues"),
-            request::query(url_decoded(contains(("q", "is:pr")))),
+            request::query(url_decoded(contains(("q", matches(r"^is:pr updated:>="))))),
         ])
         .respond_with(json_encoded(search_response())),
     );
@@ -87,7 +87,7 @@ fn refresh_fetches_recently_updated_items_first() {
         Expectation::matching(all_of![
             request::method_path("GET", "/search/issues"),
             request::query(url_decoded(all_of![
-                contains(("q", "is:pr")),
+                contains(("q", matches(r"^is:pr updated:>="))),
                 contains(("sort", "updated")),
                 contains(("order", "desc")),
                 contains(("per_page", "100")),
@@ -121,7 +121,7 @@ fn refresh_fetches_recently_updated_items_first() {
 #[test]
 fn refresh_persists_items_from_later_search_pages() {
     let server = Server::run();
-    let mut results = paged_search_response();
+    let mut results = paged_search_response(101);
     let second_page = json!({
         "total_count": 101,
         "incomplete_results": false,
@@ -155,8 +155,77 @@ fn refresh_persists_items_from_later_search_pages() {
 }
 
 #[test]
+fn refresh_saves_latest_thousand_and_advances_cursor_when_search_is_capped() {
+    let server = Server::run();
+    let mut results = paged_search_response(1001);
+    let items = results["items"].as_array_mut().expect("items");
+    let newest_update = chrono::Utc::now() - chrono::Duration::minutes(5);
+    for (index, item) in items.iter_mut().enumerate() {
+        let updated_at = newest_update - chrono::Duration::seconds(1000 - index as i64);
+        item["updated_at"] = json!(updated_at.to_rfc3339());
+    }
+    items.reverse();
+    for (index, page) in items[..1000].chunks(100).enumerate() {
+        expect_search_page(
+            &server,
+            &(index + 1).to_string(),
+            json!({
+                "total_count": 1001,
+                "incomplete_results": false,
+                "items": page,
+            }),
+        );
+    }
+
+    let config = config_for_server(&server);
+    let storage = Storage::in_memory().expect("storage");
+    let host_id = storage.ensure_host(&config.host).expect("host");
+    let id = storage
+        .add_saved_query(host_id, "PRs", "is:pr")
+        .expect("query");
+    let previous = chrono::Utc::now() - chrono::Duration::days(7);
+    storage
+        .connection()
+        .execute(
+            "UPDATE saved_queries SET last_successful_sync_at = ?1 WHERE id = ?2",
+            (previous.to_rfc3339(), id),
+        )
+        .expect("previous cursor");
+    let queries = storage.list_saved_queries(host_id).expect("queries");
+
+    let (refreshed_id, result) =
+        sync::refresh_saved_queries(&config, &storage, host_id, &queries).remove(0);
+    assert_eq!(refreshed_id, id);
+    let stats = result.expect("capped refresh should succeed");
+    assert_eq!(stats.processed_count, 1000);
+    assert!(stats.search_limited);
+    let saved = storage
+        .connection()
+        .query_row(
+            "SELECT COUNT(*), MIN(i.number), MAX(i.number)
+         FROM saved_query_matches m JOIN stream_items i ON i.id = m.stream_item_id
+         WHERE m.saved_query_id = ?",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .expect("saved items");
+    assert_eq!(saved, (1000, 2, 1001));
+    let cursor = storage
+        .saved_query_last_successful_sync_at(id)
+        .expect("cursor")
+        .expect("successful sync time");
+    assert!(chrono::DateTime::parse_from_rfc3339(&cursor).expect("valid timestamp") > previous);
+}
+
+#[test]
 fn refresh_keeps_the_cursor_and_cache_when_search_results_are_partial() {
-    let fixture = paged_search_response();
+    let fixture = paged_search_response(101);
     let page_two = |item_index: usize, incomplete| {
         json!({
             "total_count": 101,
@@ -164,15 +233,27 @@ fn refresh_keeps_the_cursor_and_cache_when_search_results_are_partial() {
             "items": [fixture["items"][item_index]],
         })
     };
-    for (page_one_total, second_page, expected_error) in [
-        (101, Some((200, page_two(99, false))), "same item appeared"),
+    let overflow = paged_search_response(1002);
+    let shifted_page = json!({
+        "total_count": 1001,
+        "incomplete_results": false,
+        "items": &overflow["items"].as_array().expect("items")[101..201],
+    });
+    for (page_one_total, status, second_page, expected_error) in [
+        (101, 200, page_two(99, false), "same item appeared"),
         (
             101,
-            Some((200, page_two(100, true))),
+            200,
+            page_two(100, true),
             "GitHub reported incomplete results",
         ),
-        (101, Some((503, json!({}))), "503"),
-        (1_001, None, "more than 1,000 results match"),
+        (101, 503, json!({}), "503"),
+        (
+            1002,
+            200,
+            shifted_page,
+            "result count changed during pagination",
+        ),
     ] {
         let server = Server::run();
         let mut results = fixture.clone();
@@ -182,9 +263,7 @@ fn refresh_keeps_the_cursor_and_cache_when_search_results_are_partial() {
             .truncate(100);
         results["total_count"] = json!(page_one_total);
         expect_search_page(&server, "1", results);
-        if let Some((status, body)) = second_page {
-            expect_search_page_response(&server, "2", status, body);
-        }
+        expect_search_page_response(&server, "2", status, second_page);
 
         let config = config_for_server(&server);
         let storage = Storage::in_memory().expect("storage");
@@ -220,8 +299,8 @@ fn refresh_keeps_the_cursor_and_cache_when_search_results_are_partial() {
     }
 }
 
-fn paged_search_response() -> serde_json::Value {
-    let mut results = search_response_with_pull_requests(101);
+fn paged_search_response(count: i64) -> serde_json::Value {
+    let mut results = search_response_with_pull_requests(count);
     // These fixtures exercise REST without making GraphQL enrichment requests.
     for item in results["items"].as_array_mut().expect("items") {
         item["node_id"] = serde_json::Value::Null;
@@ -229,20 +308,20 @@ fn paged_search_response() -> serde_json::Value {
     results
 }
 
-fn expect_search_page(server: &Server, page: &'static str, results: serde_json::Value) {
+fn expect_search_page(server: &Server, page: &str, results: serde_json::Value) {
     expect_search_page_response(server, page, 200, results);
 }
 
 fn expect_search_page_response(
     server: &Server,
-    page: &'static str,
+    page: &str,
     status: u16,
     results: serde_json::Value,
 ) {
     server.expect(
         Expectation::matching(all_of![
             request::method_path("GET", "/search/issues"),
-            request::query(url_decoded(contains(("page", page)))),
+            request::query(url_decoded(contains(("page", page.to_owned())))),
         ])
         .respond_with(
             status_code(status)
@@ -254,12 +333,16 @@ fn expect_search_page_response(
 
 #[test]
 fn refresh_uses_saved_query_last_successful_sync_at_for_delta_search() {
+    let cursor = chrono::Utc::now() - chrono::Duration::days(7);
+    let since =
+        (cursor - chrono::Duration::seconds(60)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let expected_query = format!("is:pr updated:>={since}");
     let server = Server::run();
     server.expect(
         Expectation::matching(all_of![
             request::method_path("GET", "/search/issues"),
             request::query(url_decoded(all_of![
-                contains(("q", "is:pr updated:>=2026-05-25T11:59:00Z")),
+                contains(("q", expected_query)),
                 contains(("sort", "updated")),
                 contains(("order", "desc")),
                 contains(("per_page", "100")),
@@ -285,7 +368,7 @@ fn refresh_uses_saved_query_last_successful_sync_at_for_delta_search() {
             "UPDATE saved_queries
              SET last_successful_sync_at = ?1
              WHERE id = ?2",
-            ("2026-05-25T12:00:00+00:00", query_id),
+            (cursor.to_rfc3339(), query_id),
         )
         .expect("seed last sync timestamp");
     let saved_query = storage
@@ -943,7 +1026,10 @@ fn edited_query_refresh_discovers_older_items_without_the_previous_delta() {
     server.expect(
         Expectation::matching(all_of![
             request::method_path("GET", "/search/issues"),
-            request::query(url_decoded(contains(("q", "repo:acme/project is:pr")))),
+            request::query(url_decoded(contains((
+                "q",
+                matches(r"^repo:acme/project is:pr updated:>=")
+            )))),
         ])
         .respond_with(json_encoded(search_response())),
     );
