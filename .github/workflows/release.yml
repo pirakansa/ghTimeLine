@@ -51,6 +51,27 @@ jobs:
             exit 1
           fi
 
+  audit:
+    name: Audit release dependencies
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pirakansa/vorbere@v0
+        with:
+          version: v0.3.1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit dependencies
+        run: vorbere run vulnerability
+
   build-ubuntu:
     name: Build ${{ matrix.platform }}
     needs: prepare
@@ -162,7 +183,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [prepare, build-ubuntu, build-macos-arm64]
+    needs: [prepare, audit, build-ubuntu, build-macos-arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

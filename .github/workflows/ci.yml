@@ -37,22 +37,6 @@ jobs:
       - name: Run checks, build, and test
         run: vorbere run ${{ matrix.task }}
 
-  # Enable this job when we start running dependency audits on pull requests.
-  # Keep it separate from the required test check because new advisories can affect unchanged dependencies.
-  # audit:
-  #   name: Dependency audit
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v5
-  #     - uses: pirakansa/vorbere@v0
-  #       with:
-  #         version: v0.3.1
-  #     - uses: dtolnay/rust-toolchain@stable
-  #     - name: Install cargo-audit
-  #       run: cargo install cargo-audit --locked
-  #     - name: Audit dependencies
-  #       run: vorbere run vulnerability
-
   # Preserve the existing PR check and require both matrix jobs to pass.
   test:
     needs: validation
