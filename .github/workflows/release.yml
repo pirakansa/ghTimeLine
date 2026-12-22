@@ -51,10 +51,30 @@ jobs:
             exit 1
           fi
 
-  build-linux-windows:
+  build-ubuntu:
+    name: Build ${{ matrix.platform }}
     needs: prepare
     # Ubuntu 22.04 provides glibc 2.35 for native and ARM64 cross-linking.
     runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        include:
+          - platform: linux-amd64
+            target: x86_64-unknown-linux-gnu
+            binary: ghtl
+            cross-compiler: ""
+          - platform: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            binary: ghtl
+            cross-compiler: gcc-aarch64-linux-gnu
+          - platform: win-amd64
+            target: x86_64-pc-windows-gnu
+            binary: ghtl.exe
+            cross-compiler: gcc-mingw-w64-x86-64
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
+      RELEASE_BINARY: ${{ matrix.binary }}
+      RELEASE_ARCHIVE: ghtl_${{ matrix.platform }}.tar.gz
     steps:
       - uses: actions/checkout@v5
 
@@ -66,48 +86,51 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: aarch64-unknown-linux-gnu, x86_64-pc-windows-gnu
+          targets: ${{ matrix.target }}
 
-      - name: Install cross-compilers
-        run: sudo apt-get update && sudo apt-get install --yes gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 libclang-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libxkbcommon-x11-dev
+      - name: Install build dependencies
+        env:
+          CROSS_COMPILER: ${{ matrix.cross-compiler }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ${CROSS_COMPILER:+"$CROSS_COMPILER"} \
+            libclang-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libxkbcommon-x11-dev
 
       # Build from scratch to keep artifacts tied to this runner's toolchain and sysroot.
       - name: Run tests
+        if: matrix.platform == 'linux-amd64'
         run: vorbere run test
 
-      - name: Build release binaries
-        run: vorbere run release-build
-
-      - name: Create release archives
-        run: vorbere run release-archives
+      - name: Build release binary
+        run: vorbere run ${{ matrix.platform }}
 
       - name: Verify Linux glibc compatibility
+        if: startsWith(matrix.platform, 'linux-')
         shell: bash
         run: |
           max_supported=2.35
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            binary="target/$target/release/ghtl"
-            version_info="$(readelf --wide --version-info "$binary")"
-            required="$(sed -nE 's/.*Name: GLIBC_([0-9.]+) .*$/\1/p' <<< "$version_info" | sort -V | tail -n 1)"
-            if [[ -z "$required" ]]; then
-              echo "Could not determine glibc requirement for $binary" >&2
-              exit 1
-            fi
-            echo "$binary requires glibc $required"
-            if [[ "$(printf '%s\n' "$required" "$max_supported" | sort -V | tail -n 1)" != "$max_supported" ]]; then
-              echo "$binary exceeds the glibc $max_supported baseline" >&2
-              exit 1
-            fi
-          done
+          binary="target/$RELEASE_TARGET/release/$RELEASE_BINARY"
+          version_info="$(readelf --wide --version-info "$binary")"
+          required="$(sed -nE 's/.*Name: GLIBC_([0-9.]+) .*$/\1/p' <<< "$version_info" | sort -V | tail -n 1)"
+          if [[ -z "$required" ]]; then
+            echo "Could not determine glibc requirement for $binary" >&2
+            exit 1
+          fi
+          echo "$binary requires glibc $required"
+          if [[ "$(printf '%s\n' "$required" "$max_supported" | sort -V | tail -n 1)" != "$max_supported" ]]; then
+            echo "$binary exceeds the glibc $max_supported baseline" >&2
+            exit 1
+          fi
 
-      - name: Upload Linux and Windows release archives
+      - name: Create release archive
+        run: tar --create --gzip --directory="target/$RELEASE_TARGET/release" --file="$RELEASE_ARCHIVE" "$RELEASE_BINARY"
+
+      - name: Upload release archive
         uses: actions/upload-artifact@v6
         with:
-          name: release-linux-windows
-          path: |
-            ghtl_linux-amd64.tar.gz
-            ghtl_linux-arm64.tar.gz
-            ghtl_win-amd64.tar.gz
+          name: release-${{ matrix.platform }}
+          path: ${{ env.RELEASE_ARCHIVE }}
           if-no-files-found: error
 
   build-macos-arm64:
@@ -139,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [prepare, build-linux-windows, build-macos-arm64]
+    needs: [prepare, build-ubuntu, build-macos-arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
