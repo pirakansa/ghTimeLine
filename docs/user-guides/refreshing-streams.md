@@ -13,9 +13,11 @@ stays in place and an update banner appears. Select **Show updates** when you
 are ready to display the refreshed list.
 
 If authentication, network, or API errors happen during refresh, previously
-stored items remain visible. If an issue or pull request search matches more
-than 1,000 results, narrow the saved query or split it into smaller queries.
-For a temporary search error, retry **Refresh**.
+stored items remain visible. Issue and pull request refreshes look back up to
+90 days and load up to the 1,000 most recently updated items per saved query.
+When more items match, the status reports that the newest items were fetched.
+Previously saved items stay in the local database. For a temporary search
+error, retry **Refresh**.
 
 ## Automatic Polling
 

@@ -9,6 +9,7 @@ use crate::storage::items::{StreamItemSave, StreamItemUpsert};
 use crate::storage::{Storage, StorageError};
 
 const DELTA_SEARCH_OVERLAP_SECONDS: i64 = 60;
+const ISSUE_SEARCH_LOOKBACK_DAYS: i64 = 90;
 
 #[derive(Debug, Error)]
 pub enum SyncError {
@@ -21,6 +22,7 @@ pub enum SyncError {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RefreshStats {
     pub processed_count: usize,
+    pub search_limited: bool,
     pub changed_count: usize,
     pub changed_item_ids: Vec<i64>,
 }
@@ -57,6 +59,7 @@ enum PendingRefresh {
         query: SavedQuery,
         started_at: String,
         items: Vec<github::FetchedStreamItem>,
+        search_limited: bool,
     },
     Failed {
         query_id: i64,
@@ -116,8 +119,9 @@ fn refresh_saved_query_with_cache(
     saved_query: &SavedQuery,
     item_cache: &mut HashMap<StreamItemKey, CachedSave>,
 ) -> Result<RefreshStats, SyncError> {
-    let started_at = Utc::now().to_rfc3339();
-    let mut items = fetch_saved_query_items(config, storage, saved_query)?;
+    let started_at = Utc::now();
+    let (mut items, search_limited) =
+        fetch_saved_query_items(config, storage, saved_query, started_at)?;
     let enrichment = if matches!(
         saved_query.source,
         StreamSource::IssueOrPullRequest | StreamSource::ProjectV2
@@ -141,19 +145,31 @@ fn refresh_saved_query_with_cache(
             into_upsert(host_id, item, graphql_enriched)
         })
         .collect::<Vec<_>>();
-    persist_saved_query_items(storage, saved_query, &items, item_cache, &started_at)
+    persist_saved_query_items(
+        storage,
+        saved_query,
+        &items,
+        item_cache,
+        &started_at.to_rfc3339(),
+        search_limited,
+    )
 }
 
 fn fetch_saved_query_items(
     config: &AppConfig,
     storage: &Storage,
     saved_query: &SavedQuery,
-) -> Result<Vec<github::FetchedStreamItem>, SyncError> {
+    started_at: DateTime<Utc>,
+) -> Result<(Vec<github::FetchedStreamItem>, bool), SyncError> {
     match saved_query.source {
         StreamSource::IssueOrPullRequest => {
             let last_successful_sync_at =
                 storage.saved_query_last_successful_sync_at(saved_query.id)?;
-            let query = issue_search_query(&saved_query.query, last_successful_sync_at.as_deref());
+            let query = issue_search_query(
+                &saved_query.query,
+                last_successful_sync_at.as_deref(),
+                started_at,
+            );
             github::rest::fetch_issues_and_pull_requests_for_sync(
                 &config.host,
                 &config.auth.pat,
@@ -164,9 +180,11 @@ fn fetch_saved_query_items(
             &config.host,
             &config.auth.pat,
             &saved_query.query,
-        ),
+        )
+        .map(|items| (items, false)),
         StreamSource::ProjectV2 => {
             github::project::fetch_project_items(&config.host, &config.auth.pat, &saved_query.query)
+                .map(|items| (items, false))
         }
     }
     .map_err(SyncError::from)
@@ -183,21 +201,22 @@ fn relations_are_complete(
         })
 }
 
-fn issue_search_query(base_query: &str, last_successful_sync_at: Option<&str>) -> String {
-    let Some(last_successful_sync_at) = last_successful_sync_at else {
-        return base_query.to_owned();
-    };
-    let updated_since =
-        sync_window_start(last_successful_sync_at).unwrap_or(last_successful_sync_at.to_owned());
+fn issue_search_query(
+    base_query: &str,
+    last_successful_sync_at: Option<&str>,
+    started_at: DateTime<Utc>,
+) -> String {
+    let earliest = started_at - Duration::days(ISSUE_SEARCH_LOOKBACK_DAYS);
+    let updated_since = last_successful_sync_at
+        .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
+        .and_then(|timestamp| {
+            timestamp
+                .with_timezone(&Utc)
+                .checked_sub_signed(Duration::seconds(DELTA_SEARCH_OVERLAP_SECONDS))
+        })
+        .map_or(earliest, |timestamp| timestamp.max(earliest))
+        .to_rfc3339_opts(SecondsFormat::Secs, true);
     format!("{base_query} updated:>={updated_since}")
-}
-
-fn sync_window_start(last_successful_sync_at: &str) -> Option<String> {
-    let parsed = DateTime::parse_from_rfc3339(last_successful_sync_at).ok()?;
-    Some(
-        (parsed.with_timezone(&Utc) - Duration::seconds(DELTA_SEARCH_OVERLAP_SECONDS))
-            .to_rfc3339_opts(SecondsFormat::Secs, true),
-    )
 }
 
 fn persist_saved_query_items(
@@ -206,6 +225,7 @@ fn persist_saved_query_items(
     items: &[StreamItemUpsert],
     item_cache: &mut HashMap<StreamItemKey, CachedSave>,
     started_at: &str,
+    search_limited: bool,
 ) -> Result<RefreshStats, SyncError> {
     let mut pending_cache = HashMap::<StreamItemKey, CachedSave>::new();
     let stats = storage
@@ -216,6 +236,7 @@ fn persist_saved_query_items(
             }
             let mut stats = RefreshStats {
                 processed_count: items.len(),
+                search_limited,
                 changed_count: 0,
                 changed_item_ids: Vec::new(),
             };
@@ -265,12 +286,13 @@ pub fn refresh_saved_queries(
         .iter()
         .filter(|query| query.enabled)
         .map(|query| {
-            let started_at = Utc::now().to_rfc3339();
-            match fetch_saved_query_items(config, storage, query) {
-                Ok(items) => PendingRefresh::Fetched {
+            let started_at = Utc::now();
+            match fetch_saved_query_items(config, storage, query, started_at) {
+                Ok((items, search_limited)) => PendingRefresh::Fetched {
                     query: query.clone(),
-                    started_at,
+                    started_at: started_at.to_rfc3339(),
                     items,
+                    search_limited,
                 },
                 Err(error) => PendingRefresh::Failed {
                     query_id: query.id,
@@ -307,6 +329,7 @@ pub fn refresh_saved_queries(
                     query,
                     items,
                     started_at,
+                    search_limited,
                 } => {
                     let items = items
                         .into_iter()
@@ -327,6 +350,7 @@ pub fn refresh_saved_queries(
                             &items,
                             &mut item_cache,
                             &started_at,
+                            search_limited,
                         ),
                     )
                 }
@@ -365,15 +389,26 @@ mod tests {
         let expected = ["2026-05-25T11:59:00Z", "2026-05-25T12:02:00Z"];
         let mut cache = HashMap::new();
         for ((query, started_at), expected_since) in queries.iter().zip(starts).zip(expected) {
-            persist_saved_query_items(&storage, query, &[], &mut cache, started_at)
+            persist_saved_query_items(&storage, query, &[], &mut cache, started_at, false)
                 .expect("delayed save");
             let cursor = storage
                 .saved_query_last_successful_sync_at(query.id)
                 .expect("cursor");
             assert_eq!(cursor.as_deref(), Some(started_at));
             assert_eq!(
-                issue_search_query(&query.query, cursor.as_deref()),
+                issue_search_query(&query.query, cursor.as_deref(), started_at.parse().unwrap()),
                 format!("{} updated:>={expected_since}", query.query)
+            );
+        }
+    }
+
+    #[test]
+    fn issue_search_limits_initial_and_stale_refreshes_to_ninety_days() {
+        let started_at = "2026-05-25T12:00:00Z".parse().unwrap();
+        for cursor in [None, Some("2025-11-25T12:00:00Z"), Some("invalid")] {
+            assert_eq!(
+                issue_search_query("is:pr", cursor, started_at),
+                "is:pr updated:>=2026-02-24T12:00:00Z"
             );
         }
     }
@@ -402,7 +437,8 @@ mod tests {
             &query,
             &[],
             &mut HashMap::new(),
-            "2026-05-25T12:03:00Z"
+            "2026-05-25T12:03:00Z",
+            false,
         )
         .is_err());
         assert_eq!(
