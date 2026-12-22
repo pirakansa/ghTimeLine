@@ -5,8 +5,17 @@ on:
     branches: [ main ]
 
 jobs:
-  test:
+  validation:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Standard checks
+            task: test
+          - name: UI demo checks
+            task: test-catalog
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -22,18 +31,19 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.task }}
 
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - name: Run checks, build, and test
+        run: vorbere run ${{ matrix.task }}
 
-      - name: Check
-        run: vorbere run check
-
-      - name: Test
-        run: vorbere run test
-
-      - name: Build
-        run: vorbere run build
-
-      - name: Check and test UI demo
-        run: vorbere run test-catalog
+  # Preserve the existing PR check and require both matrix jobs to pass.
+  test:
+    needs: validation
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require validation success
+        env:
+          VALIDATION_RESULT: ${{ needs.validation.result }}
+        run: test "$VALIDATION_RESULT" = success
