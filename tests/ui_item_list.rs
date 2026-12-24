@@ -404,6 +404,64 @@ fn item_list_harness(item: ghtl::models::StreamItem) -> Harness<'static, ItemLis
 }
 
 #[test]
+fn escape_clears_keyboard_selection_without_scrolling_or_acting() {
+    use eframe::egui::Key;
+
+    let items = (0..35)
+        .map(|index| keyboard_item(index, format!("Keyboard item {index}")))
+        .collect();
+    let mut harness = Harness::new_ui_state(show_keyboard_list, ItemListHarness::new(items));
+    harness.key_press(Key::K);
+    harness.run_steps(10);
+    let before = harness.get_by_label("Keyboard item 34").rect();
+
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(harness.get_by_label("Keyboard item 34").rect(), before);
+    harness.key_press(Key::M);
+    harness.run();
+    assert!(harness.state().event.is_none());
+
+    harness.key_press(Key::J);
+    harness.run_steps(10);
+    harness.key_press(Key::M);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::MarkRead(0)))
+    ));
+}
+
+#[test]
+fn escape_dismisses_a_menu_before_clearing_keyboard_selection() {
+    use eframe::egui::Key;
+
+    let mut harness = Harness::new_ui_state(
+        |ui, state: &mut ItemListHarness| {
+            ui.menu_button("Help", |ui| {
+                ui.label("Item shortcuts");
+            });
+            show_keyboard_list(ui, state);
+        },
+        ItemListHarness::new(vec![keyboard_item(42, "Keyboard row")]),
+    );
+    harness.key_press(Key::J);
+    harness.run();
+    harness.get_by_label("Help").click();
+    harness.run();
+    harness.get_by_label("Item shortcuts");
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.query_by_label("Item shortcuts").is_none());
+    harness.key_press(Key::M);
+    harness.run();
+    assert!(matches!(
+        harness.state().event,
+        Some(StreamEvent::ItemAction(ItemAction::MarkRead(42)))
+    ));
+}
+
+#[test]
 fn keyboard_scrolls_to_an_unrendered_row_and_applies_actions_to_it() {
     let items = (0..35)
         .map(|index| keyboard_item(index, format!("Keyboard item {index}")))

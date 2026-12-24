@@ -7,15 +7,21 @@ use crate::models::StreamItem;
 pub(super) enum Command {
     Next,
     Previous,
+    ClearSelection,
     Open,
     Read,
     Done,
     Snooze,
 }
 
-const SHORTCUTS: [(egui::Key, Command, &str); 6] = [
+const SHORTCUTS: [(egui::Key, Command, &str); 7] = [
     (egui::Key::J, Command::Next, "Next item"),
     (egui::Key::K, Command::Previous, "Previous item"),
+    (
+        egui::Key::Escape,
+        Command::ClearSelection,
+        "Clear item highlight",
+    ),
     (egui::Key::O, Command::Open, "Open in browser"),
     (egui::Key::M, Command::Read, "Toggle read state"),
     (egui::Key::D, Command::Done, "Mark or undo Done"),
@@ -28,13 +34,16 @@ pub(in crate::app) fn show_shortcut_help(ui: &mut egui::Ui) {
     for (key, _, description) in SHORTCUTS {
         ui.label(format!("{} · {description}", key.name()));
     }
-    ui.label("Press Esc to leave a focused control.");
+    ui.label("Esc leaves a focused control or closes a menu first.");
 }
 
-pub(super) fn command(ui: &egui::Ui) -> Option<Command> {
-    if egui::Popup::is_any_open(ui.ctx())
+pub(super) fn shortcuts_blocked(ui: &egui::Ui) -> bool {
+    egui::Popup::is_any_open(ui.ctx())
         || ui.memory(|memory| memory.focused().is_some() || memory.top_modal_layer().is_some())
-    {
+}
+
+pub(super) fn command(ui: &egui::Ui, was_blocked: bool) -> Option<Command> {
+    if shortcuts_blocked(ui) {
         return None;
     }
 
@@ -50,7 +59,8 @@ pub(super) fn command(ui: &egui::Ui) -> Option<Command> {
             else {
                 return None;
             };
-            if modifiers.any() {
+            // egui may already have dismissed the control by the time the list sees Esc.
+            if modifiers.any() || (was_blocked && *key == egui::Key::Escape) {
                 return None;
             }
             SHORTCUTS

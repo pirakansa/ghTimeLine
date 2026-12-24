@@ -24,6 +24,7 @@ pub struct ItemListState {
     selected_id: Option<i64>,
     row_if_removed: Option<usize>,
     reveal_selection: bool,
+    shortcuts_blocked: bool,
 }
 
 fn estimated_row_height(ui: &egui::Ui) -> f32 {
@@ -52,12 +53,11 @@ pub fn show(
         scroll_area = scroll_area.vertical_scroll_offset(0.0);
     }
 
+    let command = keyboard::command(ui, state.shortcuts_blocked).filter(|_| event.is_none());
+    if matches!(command, Some(keyboard::Command::ClearSelection)) {
+        state.clear_selection();
+    }
     let (mut selected, selection_replaced) = state.reconcile_selection(items);
-    let command = if event.is_none() {
-        keyboard::command(ui)
-    } else {
-        None
-    };
     if let Some(index) =
         command.and_then(|command| command.navigation_target(selected, items.len()))
     {
@@ -123,6 +123,7 @@ pub fn show(
         }
     });
 
+    state.shortcuts_blocked = keyboard::shortcuts_blocked(ui);
     let target = selected
         .filter(|_| selected_is_visible && !selection_replaced && event.is_none())
         .zip(command);
@@ -218,20 +219,23 @@ fn show_row(
     avatar_cache: &mut author_avatar::AvatarCache,
     event: &mut Option<StreamEvent>,
 ) {
-    let stroke = if selected {
-        egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
-    } else {
-        styles::item_background_stroke(ui.visuals(), item.is_unread)
-    };
     let frame = egui::Frame::group(ui.style())
         .fill(styles::item_background_fill(ui.visuals(), item.is_unread))
-        .stroke(stroke);
+        .stroke(styles::item_background_stroke(ui.visuals(), item.is_unread));
     let response = frame.show(ui, |ui| {
         let available_width = ui.available_width();
         ui.set_width(available_width);
         show_item_card(ui, item, avatar_cache, event);
     });
     let card_rect = response.response.rect;
+    if selected {
+        ui.painter().rect_stroke(
+            card_rect,
+            frame.corner_radius,
+            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Inside,
+        );
+    }
     let visible_rect = card_rect.intersect(ui.clip_rect());
     let is_hovered = ui.input(|input| {
         input
