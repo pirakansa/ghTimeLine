@@ -150,8 +150,11 @@ highlight, **J** starts at the first item and **K** starts at the last item.
 | **D** | Mark Done or undo Done |
 | **S** | Snooze for one hour or undo Snooze |
 
-Press **Esc** to leave a focused input or dismiss an open menu before using
-these shortcuts. If a shortcut removes an item from the current list, the
+Press **Esc** to clear the highlight without scrolling or changing read state.
+If an input has focus or a menu is open, the first **Esc** leaves the input
+or closes the menu. Press **Esc** again to clear the highlight.
+
+If a shortcut removes an item from the current list, the
 highlight moves to the next item, or the previous item at the end of the list.
 
 ## Status Messages
